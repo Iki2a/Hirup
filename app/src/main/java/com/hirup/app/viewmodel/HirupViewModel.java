@@ -1,6 +1,8 @@
 package com.hirup.app.viewmodel;
 
 import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -8,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MediatorLiveData;
 
+import com.hirup.app.data.local.ActiveReminderStore;
 import com.hirup.app.data.local.HirupDatabase;
 import com.hirup.app.data.local.entity.AppNotificationEntity;
 import com.hirup.app.data.local.entity.HourlyForecastEntity;
@@ -17,6 +20,7 @@ import com.hirup.app.data.local.entity.WorkoutSessionEntity;
 import com.hirup.app.data.remote.dto.GeocodingResponse;
 import com.hirup.app.data.repository.HirupRepository;
 import com.hirup.app.domain.SportScoreCalculator;
+import com.hirup.app.domain.model.ActiveReminder;
 import com.hirup.app.domain.model.ActivityType;
 import com.hirup.app.domain.model.DailyChartBar;
 import com.hirup.app.domain.model.DaySummary;
@@ -24,6 +28,7 @@ import com.hirup.app.domain.model.HabitInsight;
 import com.hirup.app.domain.model.HirupUiState;
 import com.hirup.app.domain.model.HistorySummary;
 import com.hirup.app.domain.model.ScoredHour;
+import com.hirup.app.domain.model.TimeSlotRecommendation;
 import com.hirup.app.location.LocationHelper;
 import com.hirup.app.worker.WorkScheduler;
 
@@ -38,6 +43,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class HirupViewModel extends AndroidViewModel {
 
@@ -71,12 +77,19 @@ public class HirupViewModel extends AndroidViewModel {
 
     private boolean isSearchingLocations = false;
     private List<GeocodingResponse.GeocodingResult> searchResults = Collections.emptyList();
+    private final Handler searchDebounceHandler = new Handler(Looper.getMainLooper());
+    private final AtomicInteger searchSeq = new AtomicInteger(0);
+    @Nullable
+    private Runnable pendingSearchTask = null;
     private long lastUpdatedMillis = 0L;
+    @Nullable
+    private ActiveReminder activeReminder = null;
 
     public HirupViewModel(@NonNull Application application) {
         super(application);
         this.repository = new HirupRepository(application);
         this.locationHelper = new LocationHelper(application);
+        this.activeReminder = ActiveReminderStore.get(application);
 
         uiState.setValue(HirupUiState.initial());
 
@@ -318,7 +331,13 @@ public class HirupViewModel extends AndroidViewModel {
     }
 
     public void searchLocations(@NonNull String query) {
-        if (query.trim().length() < 2) {
+        if (pendingSearchTask != null) {
+            searchDebounceHandler.removeCallbacks(pendingSearchTask);
+            pendingSearchTask = null;
+        }
+        final int seq = searchSeq.incrementAndGet();
+        final String trimmed = query.trim();
+        if (trimmed.length() < 2) {
             searchResults = Collections.emptyList();
             isSearchingLocations = false;
             rebuildState();
@@ -326,15 +345,28 @@ public class HirupViewModel extends AndroidViewModel {
         }
         isSearchingLocations = true;
         rebuildState();
-        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
-            List<GeocodingResponse.GeocodingResult> results = repository.searchLocationsSync(query);
+
+        SavedLocationEntity primary = findPrimary(latestLocations);
+        final Double biasLat = primary != null ? primary.latitude : null;
+        final Double biasLon = primary != null ? primary.longitude : null;
+
+        pendingSearchTask = () -> HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            if (searchSeq.get() != seq) return;
+            List<GeocodingResponse.GeocodingResult> results = repository.searchLocationsSync(trimmed, biasLat, biasLon);
+            if (searchSeq.get() != seq) return;
             searchResults = results;
             isSearchingLocations = false;
             rebuildState();
         });
+        searchDebounceHandler.postDelayed(pendingSearchTask, 280L);
     }
 
     public void clearLocationSearch() {
+        searchSeq.incrementAndGet();
+        if (pendingSearchTask != null) {
+            searchDebounceHandler.removeCallbacks(pendingSearchTask);
+            pendingSearchTask = null;
+        }
         searchResults = Collections.emptyList();
         isSearchingLocations = false;
         rebuildState();
@@ -397,6 +429,7 @@ public class HirupViewModel extends AndroidViewModel {
 
     public void selectHourlyInterval(int intervalHours) {
         selectedHourlyInterval = intervalHours;
+        selectedHourlyHour = -1; // snap to best window start for the new interval
         rebuildState();
     }
 
@@ -451,30 +484,61 @@ public class HirupViewModel extends AndroidViewModel {
         SavedLocationEntity primary = findPrimary(latestLocations);
         String locName = primary != null ? primary.name : "lokasimu";
         ActivityType activity = ActivityType.fromCode(latestPrefs.primaryActivity);
-        String reminderTime = WorkScheduler.scheduleBestHourReminder(
+        ActiveReminder scheduled = WorkScheduler.scheduleBestHourReminder(
                 getApplication(),
                 targetHour,
                 activity.getVerb(),
                 locName,
                 score
         );
+        ActiveReminderStore.save(getApplication(), scheduled);
+        this.activeReminder = scheduled;
 
         HirupDatabase.DATABASE_EXECUTOR.execute(() -> repository.logNotificationSync(
-                "Pengingat dijadwalkan · " + reminderTime,
+                "Pengingat dijadwalkan · " + scheduled.reminderTime,
                 String.format(
                         Locale.US,
                         "Hirup akan mengingatkanmu jam %s (15 menit sebelum jam %02d.00 di %s).",
-                        reminderTime, targetHour, locName
+                        scheduled.reminderTime, targetHour, locName
                 ),
                 "REMINDER"
         ));
 
-        snackbarMessage = "Pengingat diatur untuk jam " + reminderTime;
+        snackbarMessage = "Pengingat jam " + scheduled.reminderTime + " aktif · Kelola di ikon lonceng";
         rebuildState();
+    }
+
+    public void cancelActiveReminder() {
+        ActiveReminder current = this.activeReminder != null
+                ? this.activeReminder
+                : ActiveReminderStore.get(getApplication());
+        WorkScheduler.cancelBestHourReminder(getApplication());
+        ActiveReminderStore.clear(getApplication());
+        this.activeReminder = null;
+        snackbarMessage = current != null
+                ? "Pengingat jam " + current.reminderTime + " dibatalkan"
+                : "Pengingat dibatalkan";
+        rebuildState();
+    }
+
+    public void markNotificationRead(long notificationId) {
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> repository.markNotificationReadSync(notificationId));
     }
 
     public void markAllNotificationsRead() {
         HirupDatabase.DATABASE_EXECUTOR.execute(repository::markNotificationsReadSync);
+    }
+
+    public void clearReadNotifications() {
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            repository.clearReadNotificationsSync();
+            snackbarMessage = "Notifikasi yang sudah dibaca dibersihkan";
+            rebuildState();
+        });
+    }
+
+    public void refreshClockState() {
+        rebuildState();
     }
 
     public void clearSnackbar() {
@@ -532,8 +596,9 @@ public class HirupViewModel extends AndroidViewModel {
                 }
             }
             if (!exists) {
+                int minHour = (selectedHourlyDayTab == 0) ? currentUpcomingMinHour() : 0;
                 ScoredHour bestWindow = SportScoreCalculator.findBestWindowStart(
-                        activeHourlyDay.hours, selectedHourlyInterval
+                        activeHourlyDay.hours, selectedHourlyInterval, minHour
                 );
                 resolvedSelectedHour = bestWindow != null
                         ? bestWindow.hour
@@ -551,6 +616,12 @@ public class HirupViewModel extends AndroidViewModel {
                 latestPrefs,
                 selectedHistoryPeriod
         );
+
+        // Refresh / auto-expire active reminder if its scheduled trigger time has passed
+        if (activeReminder != null && activeReminder.isExpired(System.currentTimeMillis())) {
+            ActiveReminderStore.clear(getApplication());
+            activeReminder = null;
+        }
 
         HirupUiState snapshot = new HirupUiState(
                 initialized,
@@ -571,12 +642,18 @@ public class HirupViewModel extends AndroidViewModel {
                 selectedHistoryPeriod,
                 historySummary,
                 new ArrayList<>(latestNotifications),
+                activeReminder,
                 isSearchingLocations,
                 new ArrayList<>(searchResults),
                 lastUpdatedMillis
         );
 
         uiState.postValue(snapshot);
+    }
+
+    private int currentUpcomingMinHour() {
+        LocalTime now = LocalTime.now();
+        return now.getMinute() >= 30 ? now.getHour() + 1 : now.getHour();
     }
 
     @Nullable
@@ -591,14 +668,40 @@ public class HirupViewModel extends AndroidViewModel {
         if (scored.isEmpty()) return null;
 
         ScoredHour best = SportScoreCalculator.findBestHour(scored);
+        ScoredHour upcomingBest;
         ScoredHour current;
+        List<TimeSlotRecommendation> alternatives;
         if (isToday) {
             int nowHour = LocalTime.now().getHour();
-            current = findClosestScoredHour(scored, nowHour);
+            int upcomingFrom = currentUpcomingMinHour();
+            upcomingBest = SportScoreCalculator.findBestUpcomingHour(scored, upcomingFrom);
+            // Score real-time current hour across full 00..23 data while keeping bars in active hours only
+            HourlyForecastEntity closestRaw = findClosestRawHour(raw, nowHour);
+            current = closestRaw != null
+                    ? SportScoreCalculator.scoreHour(closestRaw, prefs)
+                    : findClosestScoredHour(scored, nowHour);
+            alternatives = SportScoreCalculator.findSessionAlternatives(scored, upcomingFrom);
         } else {
+            upcomingBest = best;
             current = scored.get(0);
+            alternatives = SportScoreCalculator.findSessionAlternatives(scored, 0);
         }
-        return new DaySummary(dateStr, scored, best, current);
+        return new DaySummary(dateStr, scored, best, upcomingBest, current, alternatives);
+    }
+
+    @Nullable
+    private HourlyForecastEntity findClosestRawHour(@NonNull List<HourlyForecastEntity> raw, int targetHour) {
+        if (raw.isEmpty()) return null;
+        HourlyForecastEntity closest = raw.get(0);
+        int bestDiff = Math.abs(closest.hour - targetHour);
+        for (HourlyForecastEntity h : raw) {
+            int diff = Math.abs(h.hour - targetHour);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                closest = h;
+            }
+        }
+        return closest;
     }
 
     @NonNull
@@ -796,6 +899,15 @@ public class HirupViewModel extends AndroidViewModel {
             return LocalDate.parse(iso, DateTimeFormatter.ISO_LOCAL_DATE);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    @Override
+    protected void onCleared() {
+        super.onCleared();
+        if (pendingSearchTask != null) {
+            searchDebounceHandler.removeCallbacks(pendingSearchTask);
+            pendingSearchTask = null;
         }
     }
 }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +57,7 @@ import com.hirup.app.data.local.entity.AppNotificationEntity
 import com.hirup.app.data.local.entity.SavedLocationEntity
 import com.hirup.app.data.local.entity.WorkoutSessionEntity
 import com.hirup.app.data.remote.dto.GeocodingResponse
+import com.hirup.app.domain.model.ActiveReminder
 import com.hirup.app.domain.model.ActivityType
 import com.hirup.app.ui.components.HirupChip
 import com.hirup.app.ui.components.HirupPrimaryButton
@@ -67,6 +69,7 @@ import com.hirup.app.ui.theme.ColorBrandSoft60
 import com.hirup.app.ui.theme.ColorInk
 import com.hirup.app.ui.theme.ColorInk2
 import com.hirup.app.ui.theme.ColorInk3
+import com.hirup.app.ui.theme.ColorOnBrand
 import com.hirup.app.ui.theme.GlassWhitePure
 import com.hirup.app.ui.theme.HirupTextStyles
 import com.hirup.app.ui.theme.ScoreFair
@@ -388,7 +391,7 @@ fun AddLocationSearchDialog(
 
     HirupBottomSheet(
         title = "Tambah lokasi",
-        subtitle = "Cari kota atau area lewat Open-Meteo Geocoding",
+        subtitle = "Cari kampus, stadion, taman, tempat, atau kota",
         onDismiss = onDismiss,
         footer = { dismissWithAction ->
             SheetSecondaryButton(
@@ -404,7 +407,7 @@ fun AddLocationSearchDialog(
                 onQueryChange(it)
             },
             singleLine = true,
-            placeholder = { Text("Mis. Kemanggisan, Bandung, Surabaya", style = HirupTextStyles.BodyS) },
+            placeholder = { Text("Mis. BINUS University, GBK, Senayan, Bandung", style = HirupTextStyles.BodyS) },
             shape = RoundedCornerShape(18.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = ColorBrand,
@@ -444,7 +447,7 @@ fun AddLocationSearchDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Ketik minimal 2 huruf untuk mencari area.",
+                        text = "Ketik nama tempat, kampus, stadion, atau kota (min. 2 huruf).",
                         style = HirupTextStyles.BodyS,
                         color = ColorInk3
                     )
@@ -455,7 +458,7 @@ fun AddLocationSearchDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 8.dp)
                 ) {
-                    items(results, key = { it.id }) { item ->
+                    itemsIndexed(results, key = { idx, item -> "${item.id}_$idx" }) { _, item ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -934,11 +937,19 @@ private fun ScoreTierInfoRow(
 @Composable
 fun NotificationsHistoryDialog(
     notifications: List<AppNotificationEntity>,
+    activeReminder: ActiveReminder?,
+    onCancelReminder: () -> Unit,
+    onMarkRead: (Long) -> Unit,
+    onMarkAllRead: () -> Unit,
+    onClearRead: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val unreadCount = remember(notifications) { notifications.count { !it.isRead } }
+    val readCount = remember(notifications) { notifications.count { it.isRead } }
+
     HirupBottomSheet(
         title = "Notifikasi & peringatan",
-        subtitle = "Riwayat pengingat jam terbaik & peringatan udara",
+        subtitle = "Pengingat aktif & riwayat peringatan udara",
         onDismiss = onDismiss,
         footer = { dismissWithAction ->
             SheetSecondaryButton(
@@ -947,6 +958,68 @@ fun NotificationsHistoryDialog(
             )
         }
     ) { _ ->
+        // Active scheduled reminder card with 1-tap Cancel
+        if (activeReminder != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(BgTop)
+                    .border(1.dp, ColorBrandSoft60, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ColorBrand),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_bell),
+                        contentDescription = null,
+                        tint = ColorOnBrand,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Pengingat aktif · jam ${activeReminder.reminderTime}",
+                        style = HirupTextStyles.LabelS,
+                        color = ColorBrand,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Untuk jam ${activeReminder.formattedTargetHour()} di ${activeReminder.locationName} (skor ${activeReminder.score})",
+                        style = HirupTextStyles.Caption,
+                        color = ColorInk2,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(ScoreFairSoft)
+                        .border(1.dp, ScoreFair.copy(alpha = 0.28f), CircleShape)
+                        .clickable(role = Role.Button, onClick = onCancelReminder)
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "Batalkan",
+                        style = HirupTextStyles.Caption,
+                        color = ScoreFairInk
+                    )
+                }
+            }
+        }
+
         if (notifications.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -955,12 +1028,55 @@ fun NotificationsHistoryDialog(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Belum ada notifikasi. Ketuk \"Ingatkan saya jam ...\" di Beranda untuk menjadwalkan pengingat olahraga.",
+                    text = "Belum ada notifikasi. Geser \"Ingatkan saya jam ...\" di Beranda untuk menjadwalkan pengingat olahraga.",
                     style = HirupTextStyles.BodyS,
                     color = ColorInk3
                 )
             }
         } else {
+            // Unread summary + borderless "Tandai semua dibaca" + trash clear icon
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (unreadCount > 0) "$unreadCount belum dibaca" else "Semua sudah dibaca",
+                    style = HirupTextStyles.Caption,
+                    color = if (unreadCount > 0) ColorBrand else ColorInk3
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Tandai semua dibaca",
+                        style = HirupTextStyles.Caption,
+                        color = if (unreadCount > 0) ColorBrand else ColorInk3.copy(alpha = 0.5f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = unreadCount > 0, role = Role.Button) {
+                                onMarkAllRead()
+                            }
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = readCount > 0, role = Role.Button, onClick = onClearRead),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_trash),
+                            contentDescription = "Hapus notifikasi yang sudah dibaca",
+                            tint = if (readCount > 0) ScoreFairInk else ColorInk3.copy(alpha = 0.35f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
@@ -969,23 +1085,55 @@ fun NotificationsHistoryDialog(
                 contentPadding = PaddingValues(bottom = 8.dp)
             ) {
                 items(notifications, key = { it.id }) { n ->
-                    val bg = when (n.type) {
+                    val baseBg = when (n.type) {
                         "BAD_AIR" -> ScoreGoodSoft
                         "MORNING_SUMMARY" -> ScoreGreatSoft
                         else -> BgTop.copy(alpha = 0.6f)
                     }
+                    val cardBg = if (n.isRead) baseBg.copy(alpha = 0.5f) else baseBg
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
-                            .background(bg)
+                            .background(cardBg)
+                            .then(
+                                if (!n.isRead) {
+                                    Modifier.border(1.dp, ColorBrand.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable(enabled = !n.isRead) { onMarkRead(n.id) }
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Text(n.title, style = HirupTextStyles.BodyMStrong, color = ColorInk)
-                        Text(n.message, style = HirupTextStyles.BodyS, color = ColorInk2)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!n.isRead) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(ColorBrand)
+                                )
+                            }
+                            Text(
+                                text = n.title,
+                                style = HirupTextStyles.BodyMStrong,
+                                color = if (n.isRead) ColorInk2 else ColorInk,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         Text(
-                            IndonesianFormat.formatTimeFromMillis(n.timestampMillis),
+                            text = n.message,
+                            style = HirupTextStyles.BodyS,
+                            color = if (n.isRead) ColorInk3 else ColorInk2
+                        )
+                        Text(
+                            text = IndonesianFormat.formatTimeFromMillis(n.timestampMillis),
                             style = HirupTextStyles.Caption,
                             color = ColorInk3
                         )

@@ -12,10 +12,12 @@ public final class ApiClient {
     private static final String AIR_QUALITY_BASE_URL = "https://air-quality-api.open-meteo.com/";
     private static final String WEATHER_BASE_URL = "https://api.open-meteo.com/";
     private static final String GEOCODING_BASE_URL = "https://geocoding-api.open-meteo.com/";
+    private static final String PHOTON_BASE_URL = "https://photon.komoot.io/";
 
     private static volatile OpenMeteoAirQualityService airQualityService;
     private static volatile OpenMeteoWeatherService weatherService;
     private static volatile OpenMeteoGeocodingService geocodingService;
+    private static volatile PhotonGeocodingService photonGeocodingService;
     private static volatile OkHttpClient okHttpClient;
 
     private ApiClient() {
@@ -32,6 +34,11 @@ public final class ApiClient {
                             .readTimeout(20, TimeUnit.SECONDS)
                             .writeTimeout(15, TimeUnit.SECONDS)
                             .retryOnConnectionFailure(true)
+                            .addInterceptor(chain -> chain.proceed(
+                                    chain.request().newBuilder()
+                                            .header("User-Agent", "Hirup-Android/1.0")
+                                            .build()
+                            ))
                             .addInterceptor(logging)
                             .build();
                 }
@@ -86,5 +93,21 @@ public final class ApiClient {
             }
         }
         return geocodingService;
+    }
+
+    public static PhotonGeocodingService getPhotonGeocodingService() {
+        if (photonGeocodingService == null) {
+            synchronized (ApiClient.class) {
+                if (photonGeocodingService == null) {
+                    photonGeocodingService = new Retrofit.Builder()
+                            .baseUrl(PHOTON_BASE_URL)
+                            .client(getHttpClient())
+                            .addConverterFactory(GsonConverterFactory.create())
+                            .build()
+                            .create(PhotonGeocodingService.class);
+                }
+            }
+        }
+        return photonGeocodingService;
     }
 }

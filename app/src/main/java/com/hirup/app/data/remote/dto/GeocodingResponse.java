@@ -36,14 +36,22 @@ public class GeocodingResponse {
         @NonNull
         public String buildSubtitle() {
             StringBuilder sb = new StringBuilder();
-            if (admin1 != null && !admin1.isEmpty()) {
-                sb.append(admin1);
-            }
-            if (country != null && !country.isEmpty()) {
-                if (sb.length() > 0) sb.append(", ");
-                sb.append(country);
+            appendUniquePart(sb, admin2);
+            appendUniquePart(sb, admin1);
+            if (sb.length() == 0 || (admin2 == null || admin2.isEmpty())) {
+                appendUniquePart(sb, country);
             }
             return sb.length() > 0 ? sb.toString() : "Lokasi tersimpan";
+        }
+
+        private void appendUniquePart(StringBuilder sb, String part) {
+            if (part == null) return;
+            String clean = part.trim();
+            if (clean.isEmpty()) return;
+            if (name != null && clean.equalsIgnoreCase(name.trim())) return;
+            if (sb.toString().toLowerCase().contains(clean.toLowerCase())) return;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(clean);
         }
     }
 }

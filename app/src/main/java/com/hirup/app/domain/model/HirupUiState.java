@@ -46,6 +46,8 @@ public class HirupUiState {
 
     @NonNull
     public final List<AppNotificationEntity> notifications;
+    @Nullable
+    public final ActiveReminder activeReminder;
 
     public final boolean isSearchingLocations;
     @NonNull
@@ -72,6 +74,7 @@ public class HirupUiState {
             int selectedHistoryPeriod,
             @Nullable HistorySummary historySummary,
             @NonNull List<AppNotificationEntity> notifications,
+            @Nullable ActiveReminder activeReminder,
             boolean isSearchingLocations,
             @NonNull List<GeocodingResponse.GeocodingResult> searchResults,
             long lastUpdatedMillis
@@ -94,6 +97,7 @@ public class HirupUiState {
         this.selectedHistoryPeriod = selectedHistoryPeriod;
         this.historySummary = historySummary;
         this.notifications = notifications;
+        this.activeReminder = activeReminder;
         this.isSearchingLocations = isSearchingLocations;
         this.searchResults = searchResults;
         this.lastUpdatedMillis = lastUpdatedMillis;
@@ -119,6 +123,7 @@ public class HirupUiState {
                 0,
                 null,
                 Collections.emptyList(),
+                null,
                 false,
                 Collections.emptyList(),
                 0L

@@ -19,6 +19,12 @@ public interface AppNotificationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     long insert(AppNotificationEntity notification);
 
+    @Query("UPDATE app_notifications SET isRead = 1 WHERE id = :notificationId")
+    void markRead(long notificationId);
+
     @Query("UPDATE app_notifications SET isRead = 1")
     void markAllRead();
+
+    @Query("DELETE FROM app_notifications WHERE isRead = 1")
+    void deleteRead();
 }

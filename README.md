@@ -9,10 +9,12 @@ Hirup adalah aplikasi Android yang menerjemahkan data kualitas udara (AQI, PM2.5
 ## Fitur Utama
 
 - **Onboarding 3 Langkah** — Input nama panggilan (dengan validasi), pilihan aktivitas utama (`Jalan`, `Jogging`, `Sepeda`), pengaturan Mode Sensitif, dan rentang jam aktif harian. Permintaan izin lokasi & notifikasi berjalan otomatis setelah onboarding selesai.
-- **Beranda** — Kartu skor saat ini lengkap dengan grafik mini per jam, rekomendasi jam terbaik untuk **Hari ini** dan **Besok**, ringkasan kondisi cuaca/udara, slide-to-confirm pengingat jadwal, serta deteksi GPS otomatis (dengan status pengingat jika lokasi/GPS mati).
-- **Skor Per Jam** — Grafik bar interaktif per jam dengan garis batas *Oke* (`60`), filter interval (`1–3 jam`), serta rincian sub-skor untuk **Udara (AQI & PM2.5)**, **Suhu & Kelembapan**, **Hujan**, dan **Indeks UV**.
-- **Riwayat Sesi** — Pelacakan sesi olahraga, persentase terhadap jam terbaik di hari tersebut, streak jam sehat, perbandingan grafik mingguan, dan pencatatan sesi baru lewat draggable bottom sheet.
-- **Profil & Preferensi** — Pengaturan aktivitas utama, Mode Sensitif, jam aktif, filter jam terang, pengingat pagi & peringatan udara buruk, serta manajemen lokasi tersimpan (GPS & pencarian manual via Open-Meteo Geocoding).
+- **Beranda** — Kartu skor **real-time 24 jam (`00.00–23.59`)** dengan jam langsung (`Skor sekarang | ic_clock HH.mm`) dan mini bar chart fokus di jam produktif/aktif, sapaan dinamis ringkas yang menyesuaikan waktu & skor, rekomendasi jam terbaik yang belum lewat (otomatis mengarah ke **Besok** saat jam aktif hari ini selesai), daftar vertikal **Alternatif waktu** per sesi (**Pagi · Siang · Sore · Malam**), kartu **Hint kontekstual** yang berubah otomatis sesuai kondisi udara/cuaca, **Pull-to-Refresh**, serta deteksi GPS otomatis.
+- **Skor Per Jam** — Grafik bar interaktif per jam dengan garis batas *Oke* (`60`), **custom glass dropdown** interval (`1–3 jam`) dengan highlight rentang batang multi-jam dan skor rata-rata, rincian sub-skor **Udara (AQI & PM2.5)**, **Suhu & Kelembapan**, **Hujan**, dan **Indeks UV**, **Pull-to-Refresh**, serta pengingat yang mengikuti jam pilihan user.
+- **Pengingat Aktif & Pusat Notifikasi** — Slide-to-confirm *"Ingatkan saya jam..."* otomatis menghilang mulus dari **Beranda** dan **Per jam** begitu aktif (tersimpan persisten dan auto-expire setelah waktunya lewat), dan dapat dibatalkan kapan saja lewat ikon lonceng **Notifikasi** atau **Profil → Preferensi**. Pusat notifikasi juga mendukung **Tandai semua dibaca**, tap per item untuk menandai dibaca, serta tombol **Clear (tong sampah)** khusus notifikasi yang sudah dibaca.
+- **Pencarian Lokasi Hybrid (POI + Area)** — Mendukung pencarian tempat spesifik (kampus, stadion, taman, landmark seperti *BINUS University*, *GBK*, *Monas*) maupun kota/kecamatan lewat kombinasi **Photon (OpenStreetMap POI)**, **Android Geocoder**, dan **Open-Meteo Geocoding** lengkap dengan debounce & bias koordinat lokasi saat ini.
+- **Riwayat Sesi** — Pelacakan sesi olahraga dengan **custom glass dropdown** filter periode (`Minggu ini`, `Bulan ini`, `Semua`), persentase terhadap jam terbaik di hari tersebut, streak jam sehat, perbandingan grafik mingguan, dan pencatatan sesi baru lewat draggable bottom sheet.
+- **Profil & Preferensi** — Pengaturan aktivitas utama, Mode Sensitif, jam aktif, filter jam terang, pengingat aktif, ringkasan pagi & peringatan udara buruk, serta manajemen lokasi tersimpan.
 - **Offline-First Cache** — Seluruh prakiraan, preferensi, lokasi, dan sesi disimpan lokal di Room SQLite. Jika salah satu endpoint gagal sementara, cache data asli tetap dipertahankan tanpa menimpa data dengan nilai palsu.
 
 ---
@@ -37,13 +39,13 @@ Hirup adalah aplikasi Android yang menerjemahkan data kualitas udara (AQI, PM2.5
 
 Proyek ini memisahkan layer UI dan layer logic/data secara tegas:
 
-- **UI Layer (Kotlin):** Jetpack Compose (Material 3), Poppins Typography, Glassmorphism design system, draggable bottom sheets, slide-to-confirm pill, dan pre-warmed instant tab switching.
+- **UI Layer (Kotlin):** Jetpack Compose (Material 3), Poppins Typography, Glassmorphism design system dengan skala density adaptif (`0.82f`) untuk perangkat fisik beresolusi tinggi, custom glass dropdown (`HirupGlassDropdown`), `PullToRefreshBox`, draggable bottom sheets, slide-to-confirm pill, dan pre-warmed instant tab switching.
 - **Logic, Data & Background Layer (Java 17):**
-  - **Scoring Engine:** `SportScoreCalculator.java`
-  - **Persistence:** Room SQLite (`2.6.1`) — `user_preferences`, `saved_locations`, `hourly_forecasts`, `workout_sessions`, `app_notifications`
-  - **Networking:** Retrofit `2.11.0` + OkHttp `4.12.0` ke Open-Meteo (Air Quality, Weather Forecast, Geocoding — tanpa API key)
-  - **Location:** Google Play Services `FusedLocationProviderClient` + Android `Geocoder` dengan HTTP reverse-geocoding fallback
-  - **Background & Notifications:** WorkManager `2.10.0` (`MorningSummaryWorker`, `BestHourReminderWorker`)
+  - **Scoring Engine:** `SportScoreCalculator.java` (termasuk pencarian jam terbaik mendatang, rentang multi-jam, dan alternatif sesi Pagi/Siang/Sore/Malam)
+  - **Persistence:** Room SQLite (`2.6.1`) — `user_preferences`, `saved_locations`, `hourly_forecasts`, `workout_sessions`, `app_notifications` + `ActiveReminderStore` (`SharedPreferences`)
+  - **Networking:** Retrofit `2.11.0` + OkHttp `4.12.0` ke Open-Meteo (Air Quality, Weather Forecast, Geocoding) & Photon Komoot POI API (tanpa API key)
+  - **Location:** Google Play Services `FusedLocationProviderClient` + Android `Geocoder` + Photon POI search + BigDataCloud HTTP reverse-geocoding fallback
+  - **Background & Notifications:** WorkManager `2.10.0` (`MorningSummaryWorker`, `BestHourReminderWorker` + pembatalan pengingat aktif)
   - **State Management:** `AndroidViewModel` + `MediatorLiveData<HirupUiState>`
 
 ---
@@ -59,8 +61,8 @@ Hirup/
     ├── main/
     │   ├── java/com/hirup/app/
     │   │   ├── data/
-    │   │   │   ├── local/        # Room Database, Entities, DAOs (Java)
-    │   │   │   ├── remote/       # Open-Meteo Retrofit Services & DTOs (Java)
+    │   │   │   ├── local/        # Room Database, Entities, DAOs, ActiveReminderStore (Java)
+    │   │   │   ├── remote/       # Open-Meteo & Photon POI Retrofit Services & DTOs (Java)
     │   │   │   └── repository/   # HirupRepository & caching logic (Java)
     │   │   ├── domain/           # SportScoreCalculator & UI/Domain models (Java)
     │   │   ├── location/         # LocationHelper GPS & reverse geocoding (Java)
@@ -112,4 +114,6 @@ APK hasil build akan tersedia di `app/build/outputs/apk/debug/app-debug.apk`.
 
 - [Open-Meteo Air Quality API](https://open-meteo.com/en/docs/air-quality-api) (`us_aqi`, `pm2_5`, `uv_index`)
 - [Open-Meteo Weather Forecast API](https://open-meteo.com/en/docs) (`apparent_temperature`, `relative_humidity_2m`, `precipitation_probability`, `precipitation`)
-- [Open-Meteo Geocoding API](https://open-meteo.com/en/docs/geocoding-api)
+- [Open-Meteo Geocoding API](https://open-meteo.com/en/docs/geocoding-api) (pencarian kota & area)
+- [Photon by Komoot](https://photon.komoot.io/) (OpenStreetMap POI search — kampus, stadion, taman, landmark)
+- [BigDataCloud Reverse Geocoding API](https://www.bigdatacloud.com/free-api/free-reverse-geocode-to-city-api) (fallback reverse geocoding GPS)

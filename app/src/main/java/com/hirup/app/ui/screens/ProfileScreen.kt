@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -49,6 +50,9 @@ import com.hirup.app.ui.theme.GlassTileSurface
 import com.hirup.app.ui.theme.GlassWhite95
 import com.hirup.app.ui.theme.GlassWhitePure
 import com.hirup.app.ui.theme.HirupTextStyles
+import com.hirup.app.ui.theme.ScoreFair
+import com.hirup.app.ui.theme.ScoreFairInk
+import com.hirup.app.ui.theme.ScoreFairSoft
 import java.util.Locale
 
 @Composable
@@ -62,6 +66,7 @@ fun ProfileScreen(
     onToggleDaylightOnly: (Boolean) -> Unit,
     onToggleMorningSummary: (Boolean) -> Unit,
     onToggleBadAirAlert: (Boolean) -> Unit,
+    onCancelReminder: () -> Unit,
     onSelectPrimaryLocation: (SavedLocationEntity) -> Unit,
     onOpenAddLocation: () -> Unit
 ) {
@@ -75,6 +80,7 @@ fun ProfileScreen(
             .fillMaxSize()
             .verticalScroll(scrollState)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(top = 10.dp, bottom = 120.dp)
     ) {
         // Header (Figma 16:1120)
@@ -94,7 +100,7 @@ fun ProfileScreen(
             GlassIconButton(
                 iconRes = R.drawable.ic_bell,
                 contentDescription = "Notifikasi",
-                showBadgeDot = state.unreadNotificationCount > 0,
+                showBadgeDot = state.unreadNotificationCount > 0 || state.activeReminder != null,
                 onClick = onOpenNotifications
             )
         }
@@ -254,6 +260,69 @@ fun ProfileScreen(
                 checked = prefs.daylightOnly,
                 onCheckedChange = onToggleDaylightOnly
             )
+
+            val activeReminder = state.activeReminder
+            if (activeReminder != null) {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 24.dp,
+                    contentPadding = PaddingValues(start = 10.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(ColorBrand),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_bell),
+                                contentDescription = null,
+                                tint = ColorOnBrand,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Pengingat jam ${activeReminder.reminderTime}",
+                                style = HirupTextStyles.BodyMStrong,
+                                color = ColorInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Aktif · jam ${activeReminder.formattedTargetHour()} di ${activeReminder.locationName}",
+                                style = HirupTextStyles.BodyS,
+                                color = ColorInk3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(ScoreFairSoft)
+                                .border(1.dp, ScoreFair.copy(alpha = 0.28f), CircleShape)
+                                .clickable(role = Role.Button, onClick = onCancelReminder)
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = "Batalkan",
+                                style = HirupTextStyles.Caption,
+                                color = ScoreFairInk
+                            )
+                        }
+                    }
+                }
+            }
 
             PreferenceToggleRow(
                 iconRes = R.drawable.ic_bell,
