@@ -312,6 +312,12 @@ public class HirupViewModel extends AndroidViewModel {
         savePrefsAsync(updated);
     }
 
+    public void updateTropicalClimateMode(boolean enabled) {
+        UserPreferencesEntity updated = latestPrefs.copy();
+        updated.tropicalClimateMode = enabled;
+        savePrefsAsync(updated);
+    }
+
     private void savePrefsAsync(@NonNull UserPreferencesEntity updated) {
         latestPrefs = updated;
         rebuildState();
@@ -467,6 +473,42 @@ public class HirupViewModel extends AndroidViewModel {
                     Locale.US,
                     "Sesi dicatat · Skor %d (%d%% dari jam terbaik)",
                     saved.sessionScore, saved.percentageOfBest
+            );
+            rebuildState();
+        });
+    }
+
+    public void updateWorkoutSession(
+            long sessionId,
+            @NonNull String isoDate,
+            int startHour,
+            int startMinute,
+            int endHour,
+            int endMinute,
+            @NonNull String activityType,
+            long locationId
+    ) {
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            SavedLocationEntity loc = null;
+            for (SavedLocationEntity item : latestLocations) {
+                if (item.id == locationId) {
+                    loc = item;
+                    break;
+                }
+            }
+            if (loc == null) {
+                loc = findPrimary(latestLocations);
+            }
+            if (loc == null) {
+                loc = new SavedLocationEntity("Lokasi", "Tersimpan", -6.2088, 106.8456, false, false);
+            }
+            WorkoutSessionEntity updated = repository.updateWorkoutSessionSync(
+                    sessionId, isoDate, startHour, startMinute, endHour, endMinute, activityType, loc
+            );
+            snackbarMessage = String.format(
+                    Locale.US,
+                    "Sesi diperbarui · Skor %d (%d%% dari jam terbaik)",
+                    updated.sessionScore, updated.percentageOfBest
             );
             rebuildState();
         });

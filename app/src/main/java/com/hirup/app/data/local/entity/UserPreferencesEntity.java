@@ -28,6 +28,8 @@ public class UserPreferencesEntity {
 
     public boolean badAirAlertEnabled = true;
 
+    public boolean tropicalClimateMode = false;
+
     public boolean onboardingCompleted = false;
 
     public UserPreferencesEntity() {
@@ -44,6 +46,7 @@ public class UserPreferencesEntity {
         prefs.daylightOnly = false;
         prefs.morningSummaryEnabled = true;
         prefs.badAirAlertEnabled = true;
+        prefs.tropicalClimateMode = false;
         prefs.onboardingCompleted = false;
         return prefs;
     }
@@ -59,6 +62,7 @@ public class UserPreferencesEntity {
         c.daylightOnly = this.daylightOnly;
         c.morningSummaryEnabled = this.morningSummaryEnabled;
         c.badAirAlertEnabled = this.badAirAlertEnabled;
+        c.tropicalClimateMode = this.tropicalClimateMode;
         c.onboardingCompleted = this.onboardingCompleted;
         return c;
     }

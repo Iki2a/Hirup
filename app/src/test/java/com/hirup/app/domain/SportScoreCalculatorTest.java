@@ -129,4 +129,26 @@ public class SportScoreCalculatorTest {
         assertEquals("Sore", slots.get(2).slotLabel);
         assertEquals(17, slots.get(2).bestHour.hour);
     }
+
+    @Test
+    public void tropicalClimateModeSoftensWarmHeatWithoutRelaxingAirQuality() {
+        HourlyForecastEntity warmPolluted = new HourlyForecastEntity(
+                "1_2026-12-14T07:00", 1L, "2026-12-14", 7,
+                165, 68.0, 2.0, 30.0, 82, 5, 0.0, 0L
+        );
+        UserPreferencesEntity defaultPrefs = UserPreferencesEntity.createDefault();
+        defaultPrefs.tropicalClimateMode = false;
+
+        UserPreferencesEntity tropicalPrefs = UserPreferencesEntity.createDefault();
+        tropicalPrefs.tropicalClimateMode = true;
+
+        ScoredHour normal = SportScoreCalculator.scoreHour(warmPolluted, defaultPrefs);
+        ScoredHour tropical = SportScoreCalculator.scoreHour(warmPolluted, tropicalPrefs);
+
+        assertEquals("Air sub-score must remain strictly unchanged", normal.airSubScore, tropical.airSubScore);
+        assertTrue(
+                "Tropical heat sub-score (" + tropical.heatSubScore + ") should be higher than default (" + normal.heatSubScore + ")",
+                tropical.heatSubScore > normal.heatSubScore
+        );
+    }
 }

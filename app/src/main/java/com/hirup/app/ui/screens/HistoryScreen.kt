@@ -86,6 +86,7 @@ fun HistoryScreen(
     state: HirupUiState,
     onSelectPeriod: (Int) -> Unit,
     onOpenLogSession: () -> Unit,
+    onEditSession: (WorkoutSessionEntity) -> Unit,
     onOpenAllSessions: () -> Unit,
     onScheduleReminder: (hour: Int, score: Int) -> Unit,
     onDeleteSession: (WorkoutSessionEntity) -> Unit
@@ -328,7 +329,10 @@ fun HistoryScreen(
                         }
                     } else {
                         summary.filteredSessions.take(5).forEach { session ->
-                            SessionItemCard(session = session)
+                            SessionItemCard(
+                                session = session,
+                                onClick = { onEditSession(session) }
+                            )
                         }
                     }
                 }
@@ -496,12 +500,14 @@ private fun WeeklyComparisonChart(bars: List<DailyChartBar>) {
 @Composable
 fun SessionItemCard(
     session: WorkoutSessionEntity,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     GlassCard(
         modifier = modifier.fillMaxWidth(),
         cornerRadius = 24.dp,
-        contentPadding = PaddingValues(14.dp)
+        contentPadding = PaddingValues(14.dp),
+        onClick = onClick
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
