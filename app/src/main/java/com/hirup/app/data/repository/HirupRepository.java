@@ -1,6 +1,7 @@
 package com.hirup.app.data.repository;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.location.Address;
 import android.location.Geocoder;
 
@@ -61,6 +62,8 @@ public class HirupRepository {
             this.errorMessage = errorMessage;
         }
     }
+
+    private static final String PREFS_BAD_AIR_COOLDOWN = "hirup_bad_air_cooldown";
 
     private final Context appContext;
     private final UserPreferencesDao preferencesDao;
@@ -345,7 +348,7 @@ public class HirupRepository {
 
         boolean hasBadAir = maxAqiToday > 150;
         UserPreferencesEntity prefs = getPreferencesSync();
-        if (hasBadAir && prefs.badAirAlertEnabled) {
+        if (hasBadAir && prefs.badAirAlertEnabled && claimDailyBadAirAlertSlot(location.id, todayStr)) {
             NotificationHelper.sendNotification(
                     appContext,
                     NotificationHelper.CHANNEL_BAD_AIR,
@@ -358,6 +361,21 @@ public class HirupRepository {
 
         boolean fullSuccess = (air != null && weather != null);
         return new SyncResult(fullSuccess, hasBadAir, maxAqiToday, fullSuccess ? null : "Sebagian data prakiraan gagal diperbarui.");
+    }
+
+    /**
+     * Ensures bad air alert fires at most once per calendar day per location,
+     * preventing repeated notifications on app relaunch or manual refresh.
+     */
+    private synchronized boolean claimDailyBadAirAlertSlot(long locationId, @NonNull String todayStr) {
+        SharedPreferences sp = appContext.getSharedPreferences(PREFS_BAD_AIR_COOLDOWN, Context.MODE_PRIVATE);
+        String key = "last_alert_date_" + locationId;
+        String lastDate = sp.getString(key, null);
+        if (todayStr.equals(lastDate)) {
+            return false;
+        }
+        sp.edit().putString(key, todayStr).apply();
+        return true;
     }
 
     private interface IoCall<T> {
