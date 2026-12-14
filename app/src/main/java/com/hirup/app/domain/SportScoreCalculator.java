@@ -1,12 +1,14 @@
 package com.hirup.app.domain;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.hirup.app.data.local.entity.HourlyForecastEntity;
 import com.hirup.app.data.local.entity.UserPreferencesEntity;
 import com.hirup.app.domain.model.ActivityType;
 import com.hirup.app.domain.model.ScoreLevel;
 import com.hirup.app.domain.model.ScoredHour;
+import com.hirup.app.domain.model.TimeSlotRecommendation;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -234,25 +236,92 @@ public final class SportScoreCalculator {
         return best;
     }
 
+    /**
+     * Finds the highest-scoring hour at or after {@code fromHour}, or null if every
+     * active hour in the list has already passed.
+     */
+    @Nullable
+    public static ScoredHour findBestUpcomingHour(@NonNull List<ScoredHour> scoredHours, int fromHour) {
+        ScoredHour best = null;
+        for (ScoredHour h : scoredHours) {
+            if (h.hour >= fromHour && (best == null || h.totalScore > best.totalScore)) {
+                best = h;
+            }
+        }
+        return best;
+    }
+
     public static ScoredHour findBestWindowStart(@NonNull List<ScoredHour> scoredHours, int windowHours) {
+        return findBestWindowStart(scoredHours, windowHours, 0);
+    }
+
+    /**
+     * Finds the starting hour of the highest-average contiguous window of {@code windowHours}
+     * starting at or after {@code fromHour}. Falls back to all hours if no upcoming window fits.
+     */
+    public static ScoredHour findBestWindowStart(
+            @NonNull List<ScoredHour> scoredHours,
+            int windowHours,
+            int fromHour
+    ) {
         if (scoredHours.isEmpty()) return null;
-        if (windowHours <= 1 || scoredHours.size() < windowHours) {
-            return findBestHour(scoredHours);
+        List<ScoredHour> candidates = new ArrayList<>();
+        for (ScoredHour h : scoredHours) {
+            if (h.hour >= fromHour) {
+                candidates.add(h);
+            }
+        }
+        List<ScoredHour> pool = candidates.size() >= Math.max(1, windowHours)
+                ? candidates
+                : (!candidates.isEmpty() ? candidates : scoredHours);
+
+        if (windowHours <= 1 || pool.size() < windowHours) {
+            return findBestHour(pool);
         }
         double bestAvg = -1;
-        ScoredHour bestStart = scoredHours.get(0);
-        for (int i = 0; i <= scoredHours.size() - windowHours; i++) {
+        ScoredHour bestStart = pool.get(0);
+        for (int i = 0; i <= pool.size() - windowHours; i++) {
             double sum = 0;
             for (int j = 0; j < windowHours; j++) {
-                sum += scoredHours.get(i + j).totalScore;
+                sum += pool.get(i + j).totalScore;
             }
             double avg = sum / windowHours;
             if (avg > bestAvg) {
                 bestAvg = avg;
-                bestStart = scoredHours.get(i);
+                bestStart = pool.get(i);
             }
         }
         return bestStart;
+    }
+
+    /**
+     * Computes the best hour within each natural Indonesian daypart (Pagi, Siang, Sore, Malam)
+     * at or after {@code fromHour} so users who cannot make the #1 hour can immediately pick an alternative.
+     */
+    @NonNull
+    public static List<TimeSlotRecommendation> findSessionAlternatives(
+            @NonNull List<ScoredHour> scoredHours,
+            int fromHour
+    ) {
+        String[] labels = {"Pagi", "Siang", "Sore", "Malam"};
+        int[] starts = {5, 11, 15, 19};
+        int[] ends = {10, 14, 18, 23};
+
+        List<TimeSlotRecommendation> result = new ArrayList<>();
+        for (int s = 0; s < labels.length; s++) {
+            ScoredHour best = null;
+            for (ScoredHour h : scoredHours) {
+                if (h.hour >= fromHour && h.hour >= starts[s] && h.hour <= ends[s]) {
+                    if (best == null || h.totalScore > best.totalScore) {
+                        best = h;
+                    }
+                }
+            }
+            if (best != null) {
+                result.add(new TimeSlotRecommendation(labels[s], best));
+            }
+        }
+        return result;
     }
 
     @NonNull

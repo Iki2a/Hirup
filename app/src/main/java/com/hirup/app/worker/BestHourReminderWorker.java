@@ -6,6 +6,7 @@ import androidx.annotation.NonNull;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import com.hirup.app.data.local.ActiveReminderStore;
 import com.hirup.app.notification.NotificationHelper;
 
 public class BestHourReminderWorker extends Worker {
@@ -38,6 +39,7 @@ public class BestHourReminderWorker extends Worker {
                 message,
                 "REMINDER"
         );
+        ActiveReminderStore.clear(getApplicationContext());
         return Result.success();
     }
 }

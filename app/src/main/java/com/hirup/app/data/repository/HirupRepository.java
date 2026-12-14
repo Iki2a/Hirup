@@ -1,6 +1,8 @@
 package com.hirup.app.data.repository;
 
 import android.content.Context;
+import android.location.Address;
+import android.location.Geocoder;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -21,8 +23,10 @@ import com.hirup.app.data.remote.ApiClient;
 import com.hirup.app.data.remote.OpenMeteoAirQualityService;
 import com.hirup.app.data.remote.OpenMeteoGeocodingService;
 import com.hirup.app.data.remote.OpenMeteoWeatherService;
+import com.hirup.app.data.remote.PhotonGeocodingService;
 import com.hirup.app.data.remote.dto.AirQualityResponse;
 import com.hirup.app.data.remote.dto.GeocodingResponse;
+import com.hirup.app.data.remote.dto.PhotonResponse;
 import com.hirup.app.data.remote.dto.WeatherForecastResponse;
 import com.hirup.app.domain.SportScoreCalculator;
 import com.hirup.app.domain.model.ScoredHour;
@@ -68,6 +72,7 @@ public class HirupRepository {
     private final OpenMeteoAirQualityService airQualityService;
     private final OpenMeteoWeatherService weatherService;
     private final OpenMeteoGeocodingService geocodingService;
+    private final PhotonGeocodingService photonGeocodingService;
 
     public HirupRepository(@NonNull Context context) {
         this.appContext = context.getApplicationContext();
@@ -81,6 +86,7 @@ public class HirupRepository {
         this.airQualityService = ApiClient.getAirQualityService();
         this.weatherService = ApiClient.getWeatherService();
         this.geocodingService = ApiClient.getGeocodingService();
+        this.photonGeocodingService = ApiClient.getPhotonGeocodingService();
     }
 
     public LiveData<UserPreferencesEntity> observePreferences() {
@@ -379,13 +385,161 @@ public class HirupRepository {
 
     @NonNull
     public List<GeocodingResponse.GeocodingResult> searchLocationsSync(@NonNull String query) {
+        return searchLocationsSync(query, null, null);
+    }
+
+    /**
+     * Hybrid POI + Area search:
+     * 1. Photon (OpenStreetMap POI search — finds universities, stadiums, parks, buildings, areas)
+     * 2. Android Geocoder (Google Play Services POI fallback on real devices)
+     * 3. Open-Meteo Geocoding (city & district coverage)
+     */
+    @NonNull
+    public List<GeocodingResponse.GeocodingResult> searchLocationsSync(
+            @NonNull String query,
+            @Nullable Double biasLat,
+            @Nullable Double biasLon
+    ) {
         String trimmed = query.trim();
         if (trimmed.length() < 2) {
             return Collections.emptyList();
         }
+
+        // Default bias to Jakarta so Indonesian landmarks rank near the top when GPS isn't set yet
+        double lat = (biasLat != null) ? biasLat : -6.2088;
+        double lon = (biasLon != null) ? biasLon : 106.8456;
+
+        List<GeocodingResponse.GeocodingResult> merged = new ArrayList<>();
+        long[] nextId = {1L};
+
+        // Expand well-known Indonesian landmark acronyms so searches like "GBK" find Stadion Utama GBK
+        String expandedAlias = resolveLandmarkAlias(trimmed);
+        if (expandedAlias != null) {
+            appendUniqueResults(merged, queryPhotonSync(expandedAlias, 6, lat, lon), nextId, 10);
+        }
+
+        // Primary POI & place search via Photon
+        appendUniqueResults(merged, queryPhotonSync(trimmed, 8, lat, lon), nextId, 10);
+
+        // Secondary Google Play Services Geocoder POI lookup when Photon results are sparse
+        if (merged.size() < 5) {
+            String geoQuery = expandedAlias != null ? expandedAlias : trimmed;
+            appendUniqueResults(merged, queryAndroidGeocoderSync(geoQuery, 5), nextId, 10);
+        }
+
+        // City / district enrichment via Open-Meteo Geocoding
+        if (merged.size() < 8) {
+            appendUniqueResults(merged, queryOpenMeteoGeocodingSync(trimmed, 6), nextId, 10);
+        }
+
+        return merged;
+    }
+
+    @Nullable
+    private String resolveLandmarkAlias(@NonNull String query) {
+        String key = query.toLowerCase(Locale.US).replaceAll("\\s+", " ").trim();
+        switch (key) {
+            case "gbk":
+                return "Gelora Bung Karno";
+            case "binus":
+                return "Binus University";
+            case "ui":
+                return "Universitas Indonesia";
+            case "itb":
+                return "Institut Teknologi Bandung";
+            case "ugm":
+                return "Universitas Gadjah Mada";
+            case "monas":
+                return "Monumen Nasional Jakarta";
+            case "scbd":
+                return "Sudirman Central Business District Jakarta";
+            case "cfd":
+                return "Bundaran HI Jakarta";
+            default:
+                return null;
+        }
+    }
+
+    @NonNull
+    private List<GeocodingResponse.GeocodingResult> queryPhotonSync(
+            @NonNull String query,
+            int limit,
+            double lat,
+            double lon
+    ) {
+        List<GeocodingResponse.GeocodingResult> out = new ArrayList<>();
+        try {
+            Response<PhotonResponse> resp = photonGeocodingService.searchPlaces(query, limit, lat, lon).execute();
+            if (resp.isSuccessful() && resp.body() != null && resp.body().features != null) {
+                for (PhotonResponse.Feature f : resp.body().features) {
+                    if (f == null || f.geometry == null || f.geometry.coordinates == null
+                            || f.geometry.coordinates.size() < 2 || f.properties == null) {
+                        continue;
+                    }
+                    PhotonResponse.Properties p = f.properties;
+                    String displayName = firstNonEmpty(p.name, p.street, p.district, p.city);
+                    if (displayName == null) continue;
+
+                    GeocodingResponse.GeocodingResult item = new GeocodingResponse.GeocodingResult();
+                    item.id = p.osmId > 0 ? p.osmId : 0L;
+                    item.name = displayName;
+                    item.longitude = f.geometry.coordinates.get(0);
+                    item.latitude = f.geometry.coordinates.get(1);
+                    item.admin2 = firstNonEmpty(p.district, p.locality, p.street);
+                    item.admin1 = firstNonEmpty(p.city, p.county, p.state);
+                    item.country = p.country;
+                    out.add(item);
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return out;
+    }
+
+    @SuppressWarnings("deprecation")
+    @NonNull
+    private List<GeocodingResponse.GeocodingResult> queryAndroidGeocoderSync(@NonNull String query, int limit) {
+        List<GeocodingResponse.GeocodingResult> out = new ArrayList<>();
+        if (!Geocoder.isPresent()) {
+            return out;
+        }
+        try {
+            Geocoder geocoder = new Geocoder(appContext, new Locale("id", "ID"));
+            List<Address> addresses = geocoder.getFromLocationName(query, limit);
+            if (addresses != null) {
+                for (Address addr : addresses) {
+                    if (addr == null) continue;
+                    String displayName = firstNonEmpty(
+                            addr.getFeatureName(),
+                            addr.getSubLocality(),
+                            addr.getLocality()
+                    );
+                    if (displayName == null) continue;
+                    // Skip bare street house numbers as primary name
+                    if (displayName.matches("^\\d+[A-Za-z]?$")) {
+                        displayName = firstNonEmpty(addr.getThoroughfare(), addr.getSubLocality(), addr.getLocality());
+                        if (displayName == null) continue;
+                    }
+                    GeocodingResponse.GeocodingResult item = new GeocodingResponse.GeocodingResult();
+                    item.name = displayName;
+                    item.latitude = addr.getLatitude();
+                    item.longitude = addr.getLongitude();
+                    item.admin2 = firstNonEmpty(addr.getSubLocality(), addr.getThoroughfare());
+                    item.admin1 = firstNonEmpty(addr.getSubAdminArea(), addr.getLocality(), addr.getAdminArea());
+                    item.country = addr.getCountryName();
+                    out.add(item);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    @NonNull
+    private List<GeocodingResponse.GeocodingResult> queryOpenMeteoGeocodingSync(@NonNull String query, int limit) {
         try {
             Response<GeocodingResponse> resp = geocodingService.searchLocations(
-                    trimmed, 10, "id", "json"
+                    query, limit, "id", "json"
             ).execute();
             if (resp.isSuccessful() && resp.body() != null && resp.body().results != null) {
                 return resp.body().results;
@@ -393,6 +547,46 @@ public class HirupRepository {
         } catch (IOException ignored) {
         }
         return Collections.emptyList();
+    }
+
+    private void appendUniqueResults(
+            @NonNull List<GeocodingResponse.GeocodingResult> target,
+            @NonNull List<GeocodingResponse.GeocodingResult> incoming,
+            @NonNull long[] nextId,
+            int maxSize
+    ) {
+        for (GeocodingResponse.GeocodingResult candidate : incoming) {
+            if (target.size() >= maxSize) break;
+            if (candidate == null || candidate.name == null || candidate.name.trim().isEmpty()) continue;
+
+            boolean duplicate = false;
+            String normName = candidate.name.trim().toLowerCase(Locale.US);
+            for (GeocodingResponse.GeocodingResult existing : target) {
+                String existingNorm = existing.name != null ? existing.name.trim().toLowerCase(Locale.US) : "";
+                boolean closeCoords = Math.abs(existing.latitude - candidate.latitude) < 0.004
+                        && Math.abs(existing.longitude - candidate.longitude) < 0.004;
+                if (closeCoords && (existingNorm.equals(normName)
+                        || existingNorm.contains(normName)
+                        || normName.contains(existingNorm))) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) {
+                candidate.id = nextId[0]++;
+                target.add(candidate);
+            }
+        }
+    }
+
+    @Nullable
+    private static String firstNonEmpty(@Nullable String... values) {
+        for (String v : values) {
+            if (v != null && !v.trim().isEmpty()) {
+                return v.trim();
+            }
+        }
+        return null;
     }
 
     @NonNull
@@ -494,8 +688,16 @@ public class HirupRepository {
         notificationDao.insert(new AppNotificationEntity(title, message, type, System.currentTimeMillis(), false));
     }
 
+    public void markNotificationReadSync(long notificationId) {
+        notificationDao.markRead(notificationId);
+    }
+
     public void markNotificationsReadSync() {
         notificationDao.markAllRead();
+    }
+
+    public void clearReadNotificationsSync() {
+        notificationDao.deleteRead();
     }
 
     @Nullable

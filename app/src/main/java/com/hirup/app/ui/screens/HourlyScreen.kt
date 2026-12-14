@@ -1,5 +1,11 @@
 package com.hirup.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,10 +33,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +60,8 @@ import com.hirup.app.domain.model.ScoredHour
 import com.hirup.app.ui.components.GlassCard
 import com.hirup.app.ui.components.GlassIconButton
 import com.hirup.app.ui.components.HirupChip
+import com.hirup.app.ui.components.HirupDropdownOption
+import com.hirup.app.ui.components.HirupGlassDropdown
 import com.hirup.app.ui.components.IndonesianFormat
 import com.hirup.app.ui.components.LocationRequiredCard
 import com.hirup.app.ui.components.PillAction
@@ -69,6 +80,7 @@ import java.time.LocalTime
 import java.util.Locale
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HourlyScreen(
     state: HirupUiState,
@@ -79,26 +91,51 @@ fun HourlyScreen(
     onSelectDayTab: (Int) -> Unit,
     onSelectHour: (Int) -> Unit,
     onSelectInterval: (Int) -> Unit,
-    onScheduleReminder: (hour: Int, score: Int) -> Unit
+    onScheduleReminder: (hour: Int, score: Int) -> Unit,
+    onRefresh: () -> Unit
 ) {
     val scrollState = rememberScrollState()
+    val pullRefreshState = rememberPullToRefreshState()
     val activeDay = if (state.selectedHourlyDayTab == 0) state.todaySummary else state.tomorrowSummary
     val hours = activeDay?.hours.orEmpty()
     val selectedHour = hours.firstOrNull { it.hour == state.selectedHourlyHour }
-        ?: activeDay?.bestHour
+        ?: activeDay?.recommendedHour
         ?: hours.firstOrNull()
-    val bestWindowStart = remember(hours, state.selectedHourlyInterval) {
-        if (hours.isNotEmpty()) SportScoreCalculator.findBestWindowStart(hours, state.selectedHourlyInterval)
+    val nowTime = LocalTime.now()
+    val nowHour = nowTime.hour
+    val upcomingMinHour = if (state.selectedHourlyDayTab == 0 && activeDay?.isAllHoursPassed == false) {
+        if (nowTime.minute >= 30) nowHour + 1 else nowHour
+    } else {
+        0
+    }
+    val bestWindowStart = remember(hours, state.selectedHourlyInterval, upcomingMinHour) {
+        if (hours.isNotEmpty()) SportScoreCalculator.findBestWindowStart(hours, state.selectedHourlyInterval, upcomingMinHour)
         else null
     }
-    val nowHour = LocalTime.now().hour
-    var intervalMenuExpanded by remember { mutableStateOf(false) }
 
+    PullToRefreshBox(
+        isRefreshing = state.isLoading && state.todaySummary != null,
+        onRefresh = onRefresh,
+        state = pullRefreshState,
+        modifier = Modifier.fillMaxSize(),
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullRefreshState,
+                isRefreshing = state.isLoading && state.todaySummary != null,
+                containerColor = GlassWhitePure,
+                color = ColorBrand,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+            )
+        }
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(top = 8.dp, bottom = 120.dp)
     ) {
         // Header (Figma 16:789)
@@ -180,24 +217,29 @@ fun HourlyScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        val bestStart = bestWindowStart?.hour ?: 17
+                        val bestEnd = (bestStart + state.selectedHourlyInterval).coerceAtMost(23)
+                        val bestWindowAvg = remember(hours, bestStart, state.selectedHourlyInterval) {
+                            val slice = hours.filter { it.hour >= bestStart && it.hour < bestStart + state.selectedHourlyInterval }
+                            if (slice.isNotEmpty()) slice.map { it.totalScore }.average().roundToInt()
+                            else (activeDay?.recommendedHour?.totalScore ?: 0)
+                        }
                         Row(
                             verticalAlignment = Alignment.Bottom,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = (activeDay?.bestHour?.totalScore ?: 0).toString(),
+                                text = bestWindowAvg.toString(),
                                 style = HirupTextStyles.DisplayL,
                                 color = ColorInk
                             )
                             Text(
-                                text = "tertinggi",
+                                text = if (state.selectedHourlyInterval > 1) "rata terbaik" else "tertinggi",
                                 style = HirupTextStyles.BodyS,
                                 color = ColorInk2,
                                 modifier = Modifier.padding(bottom = 5.dp)
                             )
                         }
-                        val bestStart = bestWindowStart?.hour ?: 17
-                        val bestEnd = (bestStart + state.selectedHourlyInterval).coerceAtMost(23)
                         Text(
                             text = String.format(Locale.US, "Terbaik %02d.00–%02d.00", bestStart, bestEnd),
                             style = HirupTextStyles.BodyS,
@@ -205,51 +247,18 @@ fun HourlyScreen(
                         )
                     }
 
-                    // Duration interval dropdown pill (Figma 16:819)
-                    Box {
-                        Row(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 44.dp)
-                                .clip(CircleShape)
-                                .background(GlassWhitePure)
-                                .clickable(role = Role.DropdownList) { intervalMenuExpanded = true }
-                                .padding(start = 14.dp, end = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "${state.selectedHourlyInterval} jam",
-                                style = HirupTextStyles.LabelS,
-                                color = ColorInk
-                            )
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_chevron_down),
-                                contentDescription = "Pilih durasi interval",
-                                tint = ColorInk2,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = intervalMenuExpanded,
-                            onDismissRequest = { intervalMenuExpanded = false }
-                        ) {
-                            listOf(1, 2, 3).forEach { interval ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "$interval jam",
-                                            style = HirupTextStyles.LabelS,
-                                            color = if (interval == state.selectedHourlyInterval) ColorBrand else ColorInk
-                                        )
-                                    },
-                                    onClick = {
-                                        onSelectInterval(interval)
-                                        intervalMenuExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
+                    // Custom glass duration interval dropdown (Figma 16:819)
+                    HirupGlassDropdown(
+                        selectedValue = state.selectedHourlyInterval,
+                        options = listOf(
+                            HirupDropdownOption(1, "1 jam", "Sesi singkat"),
+                            HirupDropdownOption(2, "2 jam", "Latihan sedang"),
+                            HirupDropdownOption(3, "3 jam", "Sesi panjang")
+                        ),
+                        onSelect = onSelectInterval,
+                        menuTitle = "Durasi latihan",
+                        contentDescription = "Pilih durasi interval"
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -259,6 +268,7 @@ fun HourlyScreen(
                     InteractiveHourlyBarChart(
                         hours = hours,
                         selectedHour = selectedHour,
+                        intervalHours = state.selectedHourlyInterval,
                         currentHour = if (state.selectedHourlyDayTab == 0) nowHour else -1,
                         onSelectHour = onSelectHour
                     )
@@ -547,40 +557,51 @@ fun HourlyScreen(
                     }
                 }
 
-                // Explanation note (Figma 16:921)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_info),
-                        contentDescription = null,
-                        tint = ColorInk3,
+                // Explanation note (Figma 16:921) + slide-to-remind CTA
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .padding(top = 1.dp)
-                            .size(18.dp)
-                    )
-                    Text(
-                        text = selectedHour.factorExplanation,
-                        style = HirupTextStyles.BodyS,
-                        color = ColorInk2,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_info),
+                            contentDescription = null,
+                            tint = ColorInk3,
+                            modifier = Modifier
+                                .padding(top = 1.dp)
+                                .size(18.dp)
+                        )
+                        Text(
+                            text = selectedHour.factorExplanation,
+                            style = HirupTextStyles.BodyS,
+                            color = ColorInk2,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
 
-                // PillAction CTA (Figma 16:927)
-                val reminderHour = activeDay?.bestHour ?: selectedHour
-                PillAction(
-                    label = "Ingatkan saya jam ${reminderHour.formattedReminderTime()}",
-                    iconRes = R.drawable.ic_bell,
-                    onClick = { onScheduleReminder(reminderHour.hour, reminderHour.totalScore) }
-                )
+                    // PillAction CTA uses the user's selected hour so they can set reminders for any time slot
+                    AnimatedVisibility(
+                        visible = state.activeReminder == null,
+                        enter = fadeIn(tween(220)) + expandVertically(tween(240)),
+                        exit = fadeOut(tween(200)) + shrinkVertically(tween(240))
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            PillAction(
+                                label = "Ingatkan saya jam ${selectedHour.formattedReminderTime()}",
+                                iconRes = R.drawable.ic_bell,
+                                onClick = { onScheduleReminder(selectedHour.hour, selectedHour.totalScore) }
+                            )
+                        }
+                    }
+                }
             }
             }
         }
+    }
     }
 }
 
@@ -588,21 +609,42 @@ fun HourlyScreen(
 private fun InteractiveHourlyBarChart(
     hours: List<ScoredHour>,
     selectedHour: ScoredHour,
+    intervalHours: Int,
     currentHour: Int,
     onSelectHour: (Int) -> Unit
 ) {
     val selectedIndex = hours.indexOfFirst { it.hour == selectedHour.hour }.coerceAtLeast(0)
+    val windowEndExclusive = selectedHour.hour + intervalHours.coerceAtLeast(1)
+    val windowSlice = remember(hours, selectedHour.hour, intervalHours) {
+        hours.filter { it.hour >= selectedHour.hour && it.hour < windowEndExclusive }
+    }
+    val windowAvg = remember(windowSlice, selectedHour) {
+        if (windowSlice.isNotEmpty()) windowSlice.map { it.totalScore }.average().roundToInt()
+        else selectedHour.totalScore
+    }
+    val lastWindowIndex = remember(hours, windowSlice, selectedIndex) {
+        val lastHour = windowSlice.lastOrNull()?.hour ?: selectedHour.hour
+        hours.indexOfFirst { it.hour == lastHour }.takeIf { it >= 0 } ?: selectedIndex
+    }
+    val midIndex = (selectedIndex + lastWindowIndex) / 2f
+    val isRange = intervalHours > 1 && windowSlice.size > 1
+    val tooltipText = if (isRange) {
+        val endDisplay = (selectedHour.hour + windowSlice.size).coerceAtMost(24)
+        String.format(Locale.US, "%02d.00–%02d.00 · rata %d", selectedHour.hour, endDisplay, windowAvg)
+    } else {
+        "${selectedHour.formattedHour()} · ${selectedHour.totalScore}"
+    }
     val chartAreaHeight = 128.dp
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        // Tooltip row aligned dynamically over selected bar
+        // Tooltip row aligned dynamically over selected bar or multi-hour window
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(30.dp)
         ) {
-            val fraction = if (hours.size <= 1) 0.5f else selectedIndex.toFloat() / (hours.size - 1).toFloat()
-            val tooltipWidth = 84.dp
+            val fraction = if (hours.size <= 1) 0.5f else midIndex / (hours.size - 1).toFloat()
+            val tooltipWidth = if (isRange) 144.dp else 84.dp
             val rawOffset = (maxWidth - tooltipWidth) * fraction
             Box(
                 modifier = Modifier
@@ -612,7 +654,7 @@ private fun InteractiveHourlyBarChart(
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Text(
-                    text = "${selectedHour.formattedHour()} · ${selectedHour.totalScore}",
+                    text = tooltipText,
                     style = HirupTextStyles.Caption,
                     color = ColorOnBrand,
                     maxLines = 1
@@ -646,7 +688,8 @@ private fun InteractiveHourlyBarChart(
                 verticalAlignment = Alignment.Bottom
             ) {
                 hours.forEach { h ->
-                    val isSelected = h.hour == selectedHour.hour
+                    val isSelectedStart = h.hour == selectedHour.hour
+                    val isInSelectedRange = h.hour > selectedHour.hour && h.hour < windowEndExclusive
                     val isNow = h.hour == currentHour
                     val frac = (h.totalScore / 100f).coerceIn(0.18f, 1f)
 
@@ -664,13 +707,14 @@ private fun InteractiveHourlyBarChart(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        isSelected -> ColorBrand
+                                        isSelectedStart -> ColorBrand
+                                        isInSelectedRange -> ColorBrand.copy(alpha = 0.68f)
                                         isNow -> GlassWhitePure
                                         else -> ColorBrandSoft80
                                     }
                                 )
                                 .then(
-                                    if (isNow && !isSelected) {
+                                    if (isNow && !isSelectedStart && !isInSelectedRange) {
                                         Modifier.border(1.5.dp, ColorInk, CircleShape)
                                     } else {
                                         Modifier

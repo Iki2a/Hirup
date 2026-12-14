@@ -1,12 +1,20 @@
 package com.hirup.app.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,8 +60,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -62,11 +74,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -548,8 +567,9 @@ fun PillAction(
                                             stiffness = Spring.StiffnessMediumLow
                                         )
                                     )
+                                    delay(500)
                                     currentOnClick()
-                                    delay(900)
+                                    delay(450)
                                     offsetX.animateTo(
                                         targetValue = 0f,
                                         animationSpec = spring(
@@ -929,6 +949,238 @@ fun semanticInkForScore(score: Int): Color = when (ScoreLevel.fromScore(score)) 
     ScoreLevel.FAIR -> ScoreFairInk
 }
 
+data class HirupDropdownOption<T>(
+    val value: T,
+    val label: String,
+    val subtitle: String? = null
+)
+
+/**
+ * Custom glassmorphic dropdown pill with smooth scale/fade popup menu,
+ * rotating chevron, soft blue elevation, and checked active highlight.
+ */
+@Composable
+fun <T> HirupGlassDropdown(
+    selectedValue: T,
+    options: List<HirupDropdownOption<T>>,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    menuTitle: String? = null,
+    contentDescription: String = "Pilih opsi",
+    menuWidth: Dp = 184.dp
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val expandedState = remember { MutableTransitionState(false) }
+    expandedState.targetState = expanded
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dropdownChevron"
+    )
+    val triggerBorderColor by animateColorAsState(
+        targetValue = if (expanded) ColorBrand.copy(alpha = 0.42f) else GlassBorder,
+        animationSpec = tween(150),
+        label = "dropdownBorder"
+    )
+
+    val selectedLabel = options.firstOrNull { it.value == selectedValue }?.label ?: ""
+    val density = LocalDensity.current
+    val verticalGapPx = with(density) { 8.dp.roundToPx() }
+    val marginPx = with(density) { 12.dp.roundToPx() }
+
+    val positionProvider = remember(verticalGapPx, marginPx) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ): IntOffset {
+                val x = (anchorBounds.right - popupContentSize.width)
+                    .coerceIn(
+                        marginPx,
+                        (windowSize.width - popupContentSize.width - marginPx).coerceAtLeast(marginPx)
+                    )
+                val yBelow = anchorBounds.bottom + verticalGapPx
+                val y = if (yBelow + popupContentSize.height + marginPx <= windowSize.height) {
+                    yBelow
+                } else {
+                    (anchorBounds.top - popupContentSize.height - verticalGapPx).coerceAtLeast(marginPx)
+                }
+                return IntOffset(x, y)
+            }
+        }
+    }
+
+    Box(modifier = modifier) {
+        // Trigger pill
+        Row(
+            modifier = Modifier
+                .defaultMinSize(minHeight = 42.dp)
+                .shadow(
+                    elevation = if (expanded) 12.dp else 6.dp,
+                    shape = CircleShape,
+                    ambientColor = ShadowBlue,
+                    spotColor = ShadowBlue
+                )
+                .clip(CircleShape)
+                .background(GlassWhitePure)
+                .border(1.dp, triggerBorderColor, CircleShape)
+                .clickable(role = Role.DropdownList) { expanded = !expanded }
+                .padding(start = 14.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = selectedLabel,
+                style = HirupTextStyles.LabelS.copy(fontWeight = FontWeight.SemiBold),
+                color = if (expanded) ColorBrand else ColorInk
+            )
+            Icon(
+                painter = painterResource(id = R.drawable.ic_chevron_down),
+                contentDescription = contentDescription,
+                tint = if (expanded) ColorBrand else ColorInk2,
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer { rotationZ = chevronRotation }
+            )
+        }
+
+        // Custom glass popup menu
+        if (expandedState.currentState || expandedState.targetState) {
+            Popup(
+                popupPositionProvider = positionProvider,
+                onDismissRequest = { expanded = false },
+                properties = PopupProperties(focusable = true)
+            ) {
+                AnimatedVisibility(
+                    visibleState = expandedState,
+                    enter = fadeIn(tween(150)) + scaleIn(
+                        initialScale = 0.90f,
+                        transformOrigin = TransformOrigin(0.92f, 0f),
+                        animationSpec = spring(
+                            dampingRatio = 0.82f,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    ),
+                    exit = fadeOut(tween(110)) + scaleOut(
+                        targetScale = 0.94f,
+                        transformOrigin = TransformOrigin(0.92f, 0f),
+                        animationSpec = tween(110)
+                    )
+                ) {
+                    val menuShape = RoundedCornerShape(22.dp)
+                    Column(
+                        modifier = Modifier
+                            .width(menuWidth)
+                            .shadow(
+                                elevation = 18.dp,
+                                shape = menuShape,
+                                ambientColor = ShadowBlue,
+                                spotColor = ShadowBlue
+                            )
+                            .clip(menuShape)
+                            .background(GlassWhitePure.copy(alpha = 0.97f))
+                            .border(1.dp, GlassBorder, menuShape)
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (!menuTitle.isNullOrBlank()) {
+                            Text(
+                                text = menuTitle,
+                                style = HirupTextStyles.Caption,
+                                color = ColorInk3,
+                                modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+                            )
+                        }
+                        options.forEach { option ->
+                            val isSelected = option.value == selectedValue
+                            val itemShape = RoundedCornerShape(14.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(itemShape)
+                                    .background(
+                                        if (isSelected) ColorBrand.copy(alpha = 0.09f)
+                                        else Color.Transparent
+                                    )
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.border(
+                                                1.dp,
+                                                ColorBrand.copy(alpha = 0.20f),
+                                                itemShape
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable(role = Role.RadioButton) {
+                                        onSelect(option.value)
+                                        expanded = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Text(
+                                        text = option.label,
+                                        style = HirupTextStyles.LabelS.copy(
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                                        ),
+                                        color = if (isSelected) ColorBrand else ColorInk
+                                    )
+                                    if (!option.subtitle.isNullOrBlank()) {
+                                        Text(
+                                            text = option.subtitle,
+                                            style = HirupTextStyles.Caption.copy(
+                                                fontSize = 11.sp,
+                                                letterSpacing = 0.sp
+                                            ),
+                                            color = if (isSelected) ColorBrand.copy(alpha = 0.72f) else ColorInk3
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(ColorBrand),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Canvas(modifier = Modifier.size(10.dp)) {
+                                            val path = Path().apply {
+                                                moveTo(size.width * 0.14f, size.height * 0.54f)
+                                                lineTo(size.width * 0.42f, size.height * 0.80f)
+                                                lineTo(size.width * 0.88f, size.height * 0.22f)
+                                            }
+                                            drawPath(
+                                                path = path,
+                                                color = ColorOnBrand,
+                                                style = Stroke(
+                                                    width = 1.9.dp.toPx(),
+                                                    cap = StrokeCap.Round,
+                                                    join = StrokeJoin.Round
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 object IndonesianFormat {
     private val ID_LOCALE = Locale("id", "ID")
     private val FULL_DATE = DateTimeFormatter.ofPattern("EEEE, d MMMM", ID_LOCALE)
@@ -943,6 +1195,179 @@ object IndonesianFormat {
             hour < 18 -> "Sore"
             else -> "Malam"
         }
+    }
+
+    /**
+     * Returns a concise middle greeting phrase (keeps the full DisplayHero greeting to 2 crisp lines)
+     * tailored to daypart, today vs tomorrow, and score quality.
+     */
+    fun greetingMiddlePhrase(
+        activityVerb: String,
+        score: Int,
+        forTomorrow: Boolean,
+        seed: Int
+    ): String {
+        val hour = LocalTime.now().hour
+        val variants = if (forTomorrow) {
+            when {
+                score >= 80 -> listOf(
+                    "Besok segar buat $activityVerb",
+                    "Besok udara mantap buat $activityVerb",
+                    "Besok paling segar $activityVerb"
+                )
+                score >= 60 -> listOf(
+                    "Besok paling enak $activityVerb",
+                    "Besok cocok buat $activityVerb",
+                    "Besok waktunya $activityVerb"
+                )
+                else -> listOf(
+                    "Besok opsi terbaik $activityVerb",
+                    "Besok paling aman $activityVerb",
+                    "Besok jadwal terbaik $activityVerb"
+                )
+            }
+        } else {
+            when {
+                score >= 80 -> when {
+                    hour < 11 -> listOf("Udara segar buat $activityVerb", "Pagi ini mantap $activityVerb")
+                    hour < 15 -> listOf("Nanti segar buat $activityVerb", "Udara mantap buat $activityVerb")
+                    hour < 18 -> listOf("Sore ini segar buat $activityVerb", "Udara mantap buat $activityVerb")
+                    else -> listOf("Malam ini segar buat $activityVerb", "Udara mantap buat $activityVerb")
+                }
+                score >= 60 -> when {
+                    hour < 11 -> listOf("Hari ini paling enak $activityVerb", "Cocok buat $activityVerb")
+                    hour < 15 -> listOf("Nanti paling enak $activityVerb", "Jadwal pas buat $activityVerb")
+                    hour < 18 -> listOf("Sore ini enak buat $activityVerb", "Waktu pas buat $activityVerb")
+                    else -> listOf("Malam ini enak buat $activityVerb", "Masih cocok $activityVerb")
+                }
+                else -> listOf(
+                    "Opsi terbaik $activityVerb",
+                    "Jam paling aman $activityVerb",
+                    "Jadwal terbaik $activityVerb"
+                )
+            }
+        }
+        val idx = Math.floorMod(seed, variants.size)
+        return variants[idx]
+    }
+
+    data class ContextualHint(val title: String, val body: String)
+
+    /**
+     * Picks a condition-aware outdoor sport tip tailored to the active forecast's
+     * dominant factor (air quality, rain, heat, UV, sensitive mode, or great conditions).
+     */
+    fun contextualHint(
+        scoredHour: com.hirup.app.domain.model.ScoredHour?,
+        activityVerb: String,
+        sensitiveMode: Boolean,
+        seed: Int
+    ): ContextualHint {
+        if (scoredHour == null) {
+            return ContextualHint(
+                title = "Aktifkan lokasi untuk tips akurat",
+                body = "Tips olahraga Hirup menyesuaikan kondisi AQI, suhu terasa, hujan, dan UV secara real-time di lokasimu."
+            )
+        }
+
+        val candidates: List<ContextualHint> = when {
+            scoredHour.totalScore >= 80 -> listOf(
+                ContextualHint(
+                    "Momen emas buat $activityVerb!",
+                    "Udara bersih dan cuaca bersahabat. Manfaatkan jendela waktu ini untuk sesi $activityVerb terbaikmu."
+                ),
+                ContextualHint(
+                    "Kondisi luar ruang sangat ideal",
+                    "Jangan lupa pemanasan 5 menit sebelum mulai dan pendinginan setelah selesai agar otot tetap lentur."
+                ),
+                ContextualHint(
+                    "Pas buat sesi lebih panjang",
+                    "Dengan AQI rendah dan suhu nyaman, ini waktu tepat untuk latihan durasi lebih lama tanpa cepat lelah."
+                )
+            )
+            scoredHour.precipProb >= 55 || scoredHour.precipMm >= 1.0 ||
+                (scoredHour.worstFactorName == "Hujan" && scoredHour.rainSubScore < 60) -> listOf(
+                ContextualHint(
+                    "Waspada jalan licin & hujan",
+                    "Peluang hujan cukup tinggi (${scoredHour.precipProb}%). Pakai sepatu dengan grip baik atau geser ke slot yang lebih kering."
+                ),
+                ContextualHint(
+                    "Udara sering lebih bersih usai hujan",
+                    "Hujan membantu menurunkan debu dan PM2.5. Cek grafik Per jam 1–2 jam setelah hujan reda untuk slot segar."
+                ),
+                ContextualHint(
+                    "Siapkan opsi latihan ringan",
+                    "Kalau hujan turun mendadak, pemanasan atau latihan di dalam ruangan tetap menjaga ritme harianmu."
+                )
+            )
+            scoredHour.usAqi >= 151 || scoredHour.pm25 >= 55.0 ||
+                (scoredHour.worstFactorName == "Udara" && scoredHour.airSubScore < 55) -> listOf(
+                ContextualHint(
+                    "Polusi udara sedang tinggi",
+                    "Hindari rute tepi jalan raya saat AQI tinggi. Pilih taman berpepohonan atau geser ke jam yang lebih bersih."
+                ),
+                ContextualHint(
+                    "Pagi belum tentu paling bersih",
+                    "Di kota padat, PM2.5 sering menumpuk dari malam hingga pagi. Cek grafik Per jam untuk cari jendela udara terbaik."
+                ),
+                ContextualHint(
+                    "Turunkan intensitas saat AQI tinggi",
+                    "Saat napas lebih cepat, partikel halus lebih banyak terhirup. Pilih tempo santai atau kurangi durasi sesi."
+                )
+            )
+            scoredHour.apparentTemp >= 32.0 || scoredHour.humidity >= 85 ||
+                (scoredHour.worstFactorName == "Panas" && scoredHour.heatSubScore < 60) -> listOf(
+                ContextualHint(
+                    "Suhu terasa cukup menyengat",
+                    "Kelembapan tinggi membuat keringat sulit menguap. Minum air sebelum keluar dan bawa botol minum."
+                ),
+                ContextualHint(
+                    "Jaga hidrasi & atur pace",
+                    "Saat terasa di atas 32°C, jantung bekerja lebih keras. Mulai dengan tempo santai dan hindari sprint panjang."
+                ),
+                ContextualHint(
+                    "Pilih pakaian ringan & cerah",
+                    "Bahan yang mudah menyerap keringat dan berwarna terang membantu tubuh melepas panas lebih cepat."
+                )
+            )
+            scoredHour.uvIndex >= 6.0 ||
+                (scoredHour.worstFactorName == "UV" && scoredHour.uvSubScore < 60) -> listOf(
+                ContextualHint(
+                    "Indeks UV sedang tinggi",
+                    "Gunakan sunscreen minimal SPF 30, topi, atau kacamata hitam sebelum beraktivitas di luar ruangan."
+                ),
+                ContextualHint(
+                    "Cari rute yang lebih teduh",
+                    "Paparan UV paling kuat di antara jam 10.00–15.00. Jalur berpohon atau jadwal pagi/sore jauh lebih ramah kulit."
+                )
+            )
+            sensitiveMode && scoredHour.usAqi >= 80 -> listOf(
+                ContextualHint(
+                    "Mode sensitif aktif",
+                    "Hirup memprioritaskan kualitas udara (bobot 50%). Utamakan jam dengan AQI di bawah 100 agar napas tetap lega."
+                ),
+                ContextualHint(
+                    "Dengarkan respons napasmu",
+                    "Jika terasa kurang nyaman atau tenggorokan kering saat di luar, kurangi tempo dan istirahat di ruang bersih."
+                )
+            )
+            else -> listOf(
+                ContextualHint(
+                    "Cukup nyaman untuk di luar",
+                    "Kondisi tergolong oke untuk $activityVerb. Cek grafik Per jam kalau mau cari skor tertinggi hari ini."
+                ),
+                ContextualHint(
+                    "Pantau perubahan jam sibuk",
+                    "Kualitas udara bisa berubah cepat saat jam berangkat dan pulang kerja. Aktifkan pengingat 15 menit sebelum jam terbaik."
+                ),
+                ContextualHint(
+                    "Pagi belum tentu terbaik",
+                    "Di kota padat, PM2.5 bisa menumpuk di pagi hari. Bandingkan slot Pagi, Siang, dan Sore sebelum berangkat."
+                )
+            )
+        }
+
+        return candidates[Math.floorMod(seed, candidates.size)]
     }
 
     fun formatFullDate(isoDate: String?): String {

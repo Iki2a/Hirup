@@ -12,8 +12,11 @@ import androidx.work.OneTimeWorkRequest;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
+import com.hirup.app.domain.model.ActiveReminder;
+
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
@@ -60,18 +63,19 @@ public final class WorkScheduler {
 
     /**
      * Schedules a one-time notification 15 minutes before the given target hour (0..23).
-     * Returns the formatted reminder time string (e.g. "16.45").
+     * Returns an ActiveReminder containing the formatted reminder time and trigger timestamp.
      */
     @NonNull
-    public static String scheduleBestHourReminder(
+    public static ActiveReminder scheduleBestHourReminder(
             @NonNull Context context,
             int targetHour,
             @NonNull String activityVerb,
             @NonNull String locationName,
             int score
     ) {
+        int clampedHour = Math.max(0, Math.min(23, targetHour));
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime targetTime = now.withHour(Math.max(0, Math.min(23, targetHour)))
+        LocalDateTime targetTime = now.withHour(clampedHour)
                 .withMinute(0)
                 .withSecond(0)
                 .withNano(0)
@@ -82,8 +86,9 @@ public final class WorkScheduler {
         }
 
         long delaySeconds = Math.max(5L, Duration.between(now, targetTime).getSeconds());
+        long triggerAtMillis = targetTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
 
-        String formattedTarget = String.format(Locale.US, "%02d.00", targetHour);
+        String formattedTarget = String.format(Locale.US, "%02d.00", clampedHour);
         String formattedReminder = String.format(Locale.US, "%02d.%02d", targetTime.getHour(), targetTime.getMinute());
 
         Data input = new Data.Builder()
@@ -109,6 +114,11 @@ public final class WorkScheduler {
                 request
         );
 
-        return formattedReminder;
+        return new ActiveReminder(clampedHour, score, formattedReminder, locationName, triggerAtMillis);
+    }
+
+    public static void cancelBestHourReminder(@NonNull Context context) {
+        WorkManager.getInstance(context.getApplicationContext())
+                .cancelUniqueWork(WORK_BEST_HOUR_REMINDER);
     }
 }

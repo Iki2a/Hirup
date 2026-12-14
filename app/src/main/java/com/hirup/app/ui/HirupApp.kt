@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import java.time.LocalTime
 import com.hirup.app.domain.model.HirupUiState
 import com.hirup.app.ui.components.FloatingNav
 import com.hirup.app.ui.components.HirupBackground
@@ -148,6 +149,19 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
         }
     }
 
+    // Keep real-time "Skor sekarang" fresh if the clock crosses into a new hour while app stays open
+    LaunchedEffect(Unit) {
+        var lastHour = LocalTime.now().hour
+        while (true) {
+            delay(60_000L)
+            val nowHour = LocalTime.now().hour
+            if (nowHour != lastHour) {
+                lastHour = nowHour
+                viewModel.refreshClockState()
+            }
+        }
+    }
+
     BackHandler(enabled = activeTab != HirupTab.HOME) {
         activeTab = HirupTab.HOME
     }
@@ -202,10 +216,7 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
                                         viewModel.clearLocationSearch()
                                         showAddLocation = true
                                     },
-                                    onOpenNotifications = {
-                                        viewModel.markAllNotificationsRead()
-                                        showNotifications = true
-                                    },
+                                    onOpenNotifications = { showNotifications = true },
                                     onOpenProfile = { navigateToTab(HirupTab.PROFILE) },
                                     onOpenHourly = { dayTab, hour ->
                                         viewModel.selectHourlyDayTab(dayTab)
@@ -237,7 +248,8 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
                                     onSelectInterval = { viewModel.selectHourlyInterval(it) },
                                     onScheduleReminder = { hour, score ->
                                         viewModel.scheduleBestHourReminder(hour, score)
-                                    }
+                                    },
+                                    onRefresh = { viewModel.refreshForecast() }
                                 )
 
                                 HirupTab.HISTORY -> HistoryScreen(
@@ -253,10 +265,7 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
 
                                 HirupTab.PROFILE -> ProfileScreen(
                                     state = uiState,
-                                    onOpenNotifications = {
-                                        viewModel.markAllNotificationsRead()
-                                        showNotifications = true
-                                    },
+                                    onOpenNotifications = { showNotifications = true },
                                     onEditName = { showEditName = true },
                                     onSelectActivity = { viewModel.updatePrimaryActivity(it) },
                                     onToggleSensitiveMode = { viewModel.updateSensitiveMode(it) },
@@ -264,6 +273,7 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
                                     onToggleDaylightOnly = { viewModel.updateDaylightOnly(it) },
                                     onToggleMorningSummary = { viewModel.updateMorningSummary(it) },
                                     onToggleBadAirAlert = { viewModel.updateBadAirAlert(it) },
+                                    onCancelReminder = { viewModel.cancelActiveReminder() },
                                     onSelectPrimaryLocation = { loc ->
                                         if (!loc.isPrimary) {
                                             viewModel.selectPrimaryLocation(loc.id)
@@ -376,6 +386,11 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
     if (showNotifications) {
         NotificationsHistoryDialog(
             notifications = uiState.notifications,
+            activeReminder = uiState.activeReminder,
+            onCancelReminder = { viewModel.cancelActiveReminder() },
+            onMarkRead = { viewModel.markNotificationRead(it) },
+            onMarkAllRead = { viewModel.markAllNotificationsRead() },
+            onClearRead = { viewModel.clearReadNotifications() },
             onDismiss = { showNotifications = false }
         )
     }

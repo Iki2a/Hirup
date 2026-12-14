@@ -2,6 +2,7 @@ package com.hirup.app.domain;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.hirup.app.data.local.entity.HourlyForecastEntity;
@@ -9,6 +10,7 @@ import com.hirup.app.data.local.entity.UserPreferencesEntity;
 import com.hirup.app.domain.model.ActivityType;
 import com.hirup.app.domain.model.ScoreLevel;
 import com.hirup.app.domain.model.ScoredHour;
+import com.hirup.app.domain.model.TimeSlotRecommendation;
 
 import org.junit.Test;
 
@@ -92,5 +94,39 @@ public class SportScoreCalculatorTest {
 
         ScoredHour best = SportScoreCalculator.findBestHour(filtered);
         assertNotNull(best);
+    }
+
+    @Test
+    public void upcomingBestHourSkipsPastHoursAndReturnsNullWhenDone() {
+        UserPreferencesEntity prefs = UserPreferencesEntity.createDefault();
+        List<HourlyForecastEntity> day = new ArrayList<>();
+        for (int h = 5; h <= 21; h++) {
+            // Make 06:00 highest overall (AQI 20), 17:00 highest in afternoon (AQI 45), others worse (AQI 120)
+            int aqi = (h == 6) ? 20 : (h == 17 ? 45 : 120);
+            day.add(new HourlyForecastEntity(
+                    "1_2026-12-14T" + h, 1L, "2026-12-14", h,
+                    aqi, aqi * 0.25, 1.0, 25.0, 65, 5, 0.0, 0L
+            ));
+        }
+        List<ScoredHour> scored = SportScoreCalculator.scoreDayFiltered(day, prefs);
+
+        // Morning peak is 06:00 overall
+        assertEquals(6, SportScoreCalculator.findBestHour(scored).hour);
+
+        // At 14:00, upcoming best must skip 06:00 and pick 17:00
+        ScoredHour afternoonBest = SportScoreCalculator.findBestUpcomingHour(scored, 14);
+        assertNotNull(afternoonBest);
+        assertEquals(17, afternoonBest.hour);
+
+        // After active hours (22:00), no upcoming hour remains
+        assertNull(SportScoreCalculator.findBestUpcomingHour(scored, 22));
+
+        // Session alternatives from 05:00 should include all 4 dayparts
+        List<TimeSlotRecommendation> slots = SportScoreCalculator.findSessionAlternatives(scored, 5);
+        assertEquals(4, slots.size());
+        assertEquals("Pagi", slots.get(0).slotLabel);
+        assertEquals(6, slots.get(0).bestHour.hour);
+        assertEquals("Sore", slots.get(2).slotLabel);
+        assertEquals(17, slots.get(2).bestHour.hour);
     }
 }

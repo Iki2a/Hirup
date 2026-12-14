@@ -25,8 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +53,8 @@ import com.hirup.app.domain.model.DailyChartBar
 import com.hirup.app.domain.model.HirupUiState
 import com.hirup.app.domain.model.ScoreLevel
 import com.hirup.app.ui.components.GlassCard
+import com.hirup.app.ui.components.HirupDropdownOption
+import com.hirup.app.ui.components.HirupGlassDropdown
 import com.hirup.app.ui.components.IndonesianFormat
 import com.hirup.app.ui.components.ScoreRing
 import com.hirup.app.ui.theme.ColorAccent
@@ -92,8 +92,6 @@ fun HistoryScreen(
 ) {
     val scrollState = rememberScrollState()
     val summary = state.historySummary
-    var periodMenuExpanded by remember { mutableStateOf(false) }
-    val periodLabels = listOf("Minggu ini", "Bulan ini", "Semua")
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -101,6 +99,7 @@ fun HistoryScreen(
                 .fillMaxSize()
                 .verticalScroll(scrollState)
                 .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(top = 10.dp, bottom = 172.dp)
         ) {
             // Header (Figma 16:966)
@@ -117,52 +116,17 @@ fun HistoryScreen(
                     color = ColorInk,
                     modifier = Modifier.weight(1f)
                 )
-                Box {
-                    Row(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 44.dp)
-                            .shadow(10.dp, CircleShape, ambientColor = ShadowBlue, spotColor = ShadowBlue)
-                            .clip(CircleShape)
-                            .background(GlassSurface)
-                            .border(1.dp, GlassBorder, CircleShape)
-                            .clickable(role = Role.DropdownList) { periodMenuExpanded = true }
-                            .padding(start = 16.dp, end = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = periodLabels.getOrElse(state.selectedHistoryPeriod) { "Minggu ini" },
-                            style = HirupTextStyles.LabelS,
-                            color = ColorInk
-                        )
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_chevron_down),
-                            contentDescription = "Pilih periode",
-                            tint = ColorInk2,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = periodMenuExpanded,
-                        onDismissRequest = { periodMenuExpanded = false }
-                    ) {
-                        periodLabels.forEachIndexed { idx, label ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = label,
-                                        style = HirupTextStyles.LabelS,
-                                        color = if (idx == state.selectedHistoryPeriod) ColorBrand else ColorInk
-                                    )
-                                },
-                                onClick = {
-                                    onSelectPeriod(idx)
-                                    periodMenuExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
+                HirupGlassDropdown(
+                    selectedValue = state.selectedHistoryPeriod,
+                    options = listOf(
+                        HirupDropdownOption(0, "Minggu ini", "7 hari terakhir"),
+                        HirupDropdownOption(1, "Bulan ini", "30 hari terakhir"),
+                        HirupDropdownOption(2, "Semua", "Seluruh sesi")
+                    ),
+                    onSelect = onSelectPeriod,
+                    menuTitle = "Periode riwayat",
+                    contentDescription = "Pilih periode"
+                )
             }
 
             Column(

@@ -1,5 +1,11 @@
 package com.hirup.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,9 +32,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +69,7 @@ import com.hirup.app.domain.model.DaySummary
 import com.hirup.app.domain.model.HirupUiState
 import com.hirup.app.domain.model.ScoreLevel
 import com.hirup.app.domain.model.ScoredHour
+import com.hirup.app.domain.model.TimeSlotRecommendation
 import com.hirup.app.ui.components.BulbBadge
 import com.hirup.app.ui.components.DarkInsightCard
 import com.hirup.app.ui.components.GlassCard
@@ -79,12 +96,25 @@ import com.hirup.app.ui.theme.HeroBarMuted
 import com.hirup.app.ui.theme.HeroGlassBorder
 import com.hirup.app.ui.theme.HeroGlassPill
 import com.hirup.app.ui.theme.HirupTextStyles
+import com.hirup.app.ui.theme.ScoreFair
 import com.hirup.app.ui.theme.ScoreFairHeroDot
+import com.hirup.app.ui.theme.ScoreFairInk
+import com.hirup.app.ui.theme.ScoreFairSoft
+import com.hirup.app.ui.theme.ScoreGood
+import com.hirup.app.ui.theme.ScoreGoodInk
 import com.hirup.app.ui.theme.ScoreGoodSoft
+import com.hirup.app.ui.theme.ScoreGreat
+import com.hirup.app.ui.theme.ScoreGreatInk
 import com.hirup.app.ui.theme.ScoreGreatSoft
 import com.hirup.app.ui.theme.ShadowBlue
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: HirupUiState,
@@ -100,24 +130,49 @@ fun HomeScreen(
     onRefresh: () -> Unit
 ) {
     val scrollState = rememberScrollState()
+    val pullRefreshState = rememberPullToRefreshState()
     val activity = ActivityType.fromCode(state.preferences.primaryActivity)
     val today = state.todaySummary
     val tomorrow = state.tomorrowSummary
 
-    val activeDay: DaySummary? = when (state.selectedHomeTimeChip) {
-        1 -> tomorrow ?: today
-        else -> today
-    }
+    val isTomorrowSelected = state.selectedHomeTimeChip == 1
+    val todayAllPassed = !isTomorrowSelected && (today?.isAllHoursPassed == true)
+    val activeDay: DaySummary? = if (isTomorrowSelected) (tomorrow ?: today) else today
     val heroCurrent = activeDay?.currentHour
-    val heroBest = activeDay?.bestHour
-    val todayBest = today?.bestHour
+    val heroBest = activeDay?.recommendedHour
+    val todayRecommended = today?.recommendedHour
     val tomorrowBest = tomorrow?.bestHour
 
+    // Smart recommendation target: never recommend a past hour when tomorrow data is available
+    val recommendTomorrow = isTomorrowSelected || (todayAllPassed && tomorrowBest != null)
+    val recommendedTarget = if (recommendTomorrow) (tomorrowBest ?: heroBest) else (today?.upcomingBestHour ?: heroBest)
+    val recommendedDayTab = if (recommendTomorrow) 1 else 0
+    val alternativesDay = if (recommendTomorrow) tomorrow else today
+    val sessionAlternatives = alternativesDay?.sessionAlternatives.orEmpty()
+
+    PullToRefreshBox(
+        isRefreshing = state.isLoading && state.todaySummary != null,
+        onRefresh = onRefresh,
+        state = pullRefreshState,
+        modifier = Modifier.fillMaxSize(),
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullRefreshState,
+                isRefreshing = state.isLoading && state.todaySummary != null,
+                containerColor = GlassWhitePure,
+                color = ColorBrand,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+            )
+        }
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(top = 8.dp, bottom = 120.dp)
     ) {
         // Top bar (Figma 16:596)
@@ -167,7 +222,7 @@ fun HomeScreen(
             GlassIconButton(
                 iconRes = R.drawable.ic_bell,
                 contentDescription = "Notifikasi dan peringatan",
-                showBadgeDot = state.unreadNotificationCount > 0,
+                showBadgeDot = state.unreadNotificationCount > 0 || state.activeReminder != null,
                 onClick = onOpenNotifications
             )
 
@@ -214,8 +269,7 @@ fun HomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 14.dp)
         ) {
             if (state.primaryLocation == null) {
                 val greetingAnnotated = buildAnnotatedString {
@@ -223,27 +277,28 @@ fun HomeScreen(
                         append("${IndonesianFormat.greetingPrefix()}, ${state.preferences.firstName}!")
                     }
                     withStyle(SpanStyle(color = ColorInk2, fontWeight = FontWeight.Normal)) {
-                        append(" Aktifkan lokasi dulu untuk cek udara sekitarmu")
+                        append(" Aktifkan lokasi buat cek udara")
                     }
                 }
                 Text(
                     text = greetingAnnotated,
                     style = HirupTextStyles.DisplayHero
                 )
-                Text(
-                    text = IndonesianFormat.formatFullDate(null),
-                    style = HirupTextStyles.BodyS,
-                    color = ColorInk3
-                )
             } else {
-                val bestTimeText = heroBest?.formattedHour() ?: "--.--"
-                val dayPhrase = if (state.selectedHomeTimeChip == 1) "Besok" else "Hari ini"
+                val greetingSeed = remember { LocalDate.now().dayOfYear + LocalTime.now().hour }
+                val bestTimeText = recommendedTarget?.formattedHour() ?: "--.--"
+                val middlePhrase = IndonesianFormat.greetingMiddlePhrase(
+                    activityVerb = activity.verb,
+                    score = recommendedTarget?.totalScore ?: 65,
+                    forTomorrow = recommendTomorrow,
+                    seed = greetingSeed
+                )
                 val greetingAnnotated = buildAnnotatedString {
                     withStyle(SpanStyle(color = ColorInk, fontWeight = FontWeight.SemiBold)) {
                         append("${IndonesianFormat.greetingPrefix()}, ${state.preferences.firstName}!")
                     }
                     withStyle(SpanStyle(color = ColorInk2, fontWeight = FontWeight.Normal)) {
-                        append(" $dayPhrase paling enak ${activity.verb} ")
+                        append(" $middlePhrase ")
                     }
                     withStyle(SpanStyle(color = ColorInk, fontWeight = FontWeight.SemiBold)) {
                         append("jam $bestTimeText")
@@ -252,12 +307,6 @@ fun HomeScreen(
                 Text(
                     text = greetingAnnotated,
                     style = HirupTextStyles.DisplayHero
-                )
-                val dateLine = "${IndonesianFormat.formatFullDate(activeDay?.date)} · data ${IndonesianFormat.formatTimeFromMillis(state.lastUpdatedMillis)}"
-                Text(
-                    text = dateLine,
-                    style = HirupTextStyles.BodyS,
-                    color = ColorInk3
                 )
             }
         }
@@ -340,12 +389,12 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     SummaryBestCard(
-                        title = "Terbaik",
-                        scoredHour = todayBest,
+                        title = if (today?.isAllHoursPassed == true) "Terbaik tadi" else "Terbaik",
+                        scoredHour = todayRecommended,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
-                        onClick = { onOpenHourly(0, todayBest?.hour) }
+                        onClick = { onOpenHourly(0, todayRecommended?.hour) }
                     )
                     SummaryBestCard(
                         title = "Besok",
@@ -357,26 +406,66 @@ fun HomeScreen(
                     )
                 }
 
-                // Best Hour Conditions Card (Figma 16:697)
-                val displayBest = heroBest ?: todayBest
-                if (displayBest != null) {
-                    BestHourConditionsCard(
-                        bestHour = displayBest,
-                        onDetailClick = {
-                            onOpenHourly(if (state.selectedHomeTimeChip == 1) 1 else 0, displayBest.hour)
-                        }
+                // Alternative Time Slots Strip — lets users pick Pagi/Siang/Sore/Malam if #1 doesn't fit
+                if (sessionAlternatives.size >= 2) {
+                    SessionAlternativesCard(
+                        title = if (recommendTomorrow) "Alternatif waktu besok" else "Alternatif waktu hari ini",
+                        alternatives = sessionAlternatives,
+                        highlightedHour = recommendedTarget?.hour,
+                        onSelectSlot = { hour -> onOpenHourly(recommendedDayTab, hour) }
                     )
+                }
 
-                    // PillAction CTA (Figma 16:740)
-                    PillAction(
-                        label = "Ingatkan saya jam ${displayBest.formattedReminderTime()}",
-                        iconRes = R.drawable.ic_bell,
-                        onClick = { onScheduleReminder(displayBest.hour, displayBest.totalScore) }
-                    )
+                // Best Hour Conditions Card (Figma 16:697) + slide-to-remind CTA
+                val displayBest = recommendedTarget ?: todayRecommended
+                if (displayBest != null) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        BestHourConditionsCard(
+                            title = if (recommendTomorrow) {
+                                "Kondisi besok jam ${displayBest.formattedHour()}"
+                            } else {
+                                "Kondisi jam ${displayBest.formattedHour()}"
+                            },
+                            bestHour = displayBest,
+                            onDetailClick = {
+                                onOpenHourly(recommendedDayTab, displayBest.hour)
+                            }
+                        )
+
+                        // PillAction CTA hides cleanly once a reminder is active; cancel via Notifikasi or Profil
+                        AnimatedVisibility(
+                            visible = state.activeReminder == null,
+                            enter = fadeIn(tween(220)) + expandVertically(tween(240)),
+                            exit = fadeOut(tween(200)) + shrinkVertically(tween(240))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Spacer(modifier = Modifier.height(16.dp))
+                                PillAction(
+                                    label = if (recommendTomorrow) {
+                                        "Ingatkan saya besok jam ${displayBest.formattedReminderTime()}"
+                                    } else {
+                                        "Ingatkan saya jam ${displayBest.formattedReminderTime()}"
+                                    },
+                                    iconRes = R.drawable.ic_bell,
+                                    onClick = { onScheduleReminder(displayBest.hour, displayBest.totalScore) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            // Dark Insight / Tip Card (Figma 16:751)
+            // Dynamic condition-aware Dark Insight / Tip Card (Figma 16:751)
+            val hintSeed = remember(state.selectedHomeTimeChip, state.primaryLocation?.id) {
+                LocalDate.now().dayOfYear + LocalTime.now().hour + state.selectedHomeTimeChip
+            }
+            val hintReferenceHour = if (recommendTomorrow) (recommendedTarget ?: heroCurrent) else (heroCurrent ?: recommendedTarget)
+            val hint = IndonesianFormat.contextualHint(
+                scoredHour = hintReferenceHour,
+                activityVerb = activity.verb,
+                sensitiveMode = state.preferences.sensitiveMode,
+                seed = hintSeed
+            )
             DarkInsightCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -389,12 +478,12 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Pagi belum tentu terbaik",
+                            text = hint.title,
                             style = HirupTextStyles.BodyMStrong,
                             color = ColorOnBrand
                         )
                         Text(
-                            text = "Di kota padat, PM2.5 biasanya paling tinggi dari malam sampai pagi. Lari sore sering lebih sehat.",
+                            text = hint.body,
                             style = HirupTextStyles.BodyS,
                             color = ColorBrandSoft
                         )
@@ -402,6 +491,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -443,8 +533,23 @@ private fun CurrentScoreHeroCard(
     onJumpToHourly: () -> Unit
 ) {
     val current = daySummary.currentHour ?: return
-    val best = daySummary.bestHour ?: return
+    val best = daySummary.recommendedHour ?: return
+    val isPastBest = !isTomorrow && daySummary.isAllHoursPassed
+    val hours = daySummary.hours
+    val currentInBars = isTomorrow || hours.any { it.hour == current.hour }
     val shape = RoundedCornerShape(28.dp)
+
+    // Real-time HH.mm clock (00.00–23.59) for "Skor sekarang" header
+    val timeFormatter = remember { DateTimeFormatter.ofPattern("HH.mm", Locale.US) }
+    var liveTimeText by remember { mutableStateOf(LocalTime.now().format(timeFormatter)) }
+    LaunchedEffect(isTomorrow) {
+        if (!isTomorrow) {
+            while (true) {
+                liveTimeText = LocalTime.now().format(timeFormatter)
+                delay(30_000L)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -491,13 +596,41 @@ private fun CurrentScoreHeroCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val prefix = if (isTomorrow) "Prakiraan besok" else "Skor sekarang"
-                Text(
-                    text = "$prefix · ${current.formattedHour()}",
-                    style = HirupTextStyles.LabelS,
-                    color = ColorOnBrand,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (isTomorrow) "Prakiraan besok" else "Skor sekarang",
+                        style = HirupTextStyles.LabelS,
+                        color = ColorOnBrand,
+                        maxLines = 1
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(12.dp)
+                            .background(ColorOnBrand.copy(alpha = 0.45f))
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_clock),
+                            contentDescription = null,
+                            tint = ColorOnBrand.copy(alpha = 0.9f),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isTomorrow) current.formattedHour() else liveTimeText,
+                            style = HirupTextStyles.LabelS,
+                            color = ColorOnBrand,
+                            maxLines = 1
+                        )
+                    }
+                }
                 val dotColor = when (current.level) {
                     ScoreLevel.GREAT -> ScoreGreatSoft
                     ScoreLevel.GOOD -> ScoreGoodSoft
@@ -562,8 +695,7 @@ private fun CurrentScoreHeroCard(
                 )
             }
 
-            // Slim mini hourly bars + axis ticks grouped tightly
-            val hours = daySummary.hours
+            // Slim mini hourly bars + axis ticks grouped tightly (always productive/active hours only)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -621,7 +753,7 @@ private fun CurrentScoreHeroCard(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Inline legend (Sekarang & Terbaik in one row)
+            // Inline legend (show Sekarang dot only when current hour is inside the productive bar range)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -629,22 +761,24 @@ private fun CurrentScoreHeroCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(ColorOnBrand)
-                    )
-                    Text(
-                        text = if (isTomorrow) "Awal hari" else "Sekarang",
-                        style = HirupTextStyles.Caption,
-                        color = ColorOnBrand,
-                        maxLines = 1
-                    )
+                if (currentInBars) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(ColorOnBrand)
+                        )
+                        Text(
+                            text = if (isTomorrow) "Awal hari" else "Sekarang",
+                            style = HirupTextStyles.Caption,
+                            color = ColorOnBrand,
+                            maxLines = 1
+                        )
+                    }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -657,7 +791,11 @@ private fun CurrentScoreHeroCard(
                             .background(ColorBrandSoft)
                     )
                     Text(
-                        text = "Terbaik ${best.formattedHour()} · skor ${best.totalScore}",
+                        text = if (isPastBest) {
+                            "Terbaik tadi ${best.formattedHour()} · skor ${best.totalScore}"
+                        } else {
+                            "Terbaik ${best.formattedHour()} · skor ${best.totalScore}"
+                        },
                         style = HirupTextStyles.Caption,
                         color = ColorOnBrand,
                         maxLines = 1,
@@ -718,7 +856,143 @@ private fun SummaryBestCard(
 }
 
 @Composable
+private fun SessionAlternativesCard(
+    title: String,
+    alternatives: List<TimeSlotRecommendation>,
+    highlightedHour: Int?,
+    onSelectSlot: (Int) -> Unit
+) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 28.dp,
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                style = HirupTextStyles.TitleM,
+                color = ColorInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "Tap untuk detail",
+                style = HirupTextStyles.Caption,
+                color = ColorInk3
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            alternatives.forEach { slot ->
+                val isPrimary = slot.bestHour.hour == highlightedHour
+                val (dotColor, badgeBg, badgeInk) = when (slot.bestHour.level) {
+                    ScoreLevel.GREAT -> Triple(ScoreGreat, ScoreGreatSoft, ScoreGreatInk)
+                    ScoreLevel.GOOD -> Triple(ScoreGood, ScoreGoodSoft, ScoreGoodInk)
+                    ScoreLevel.FAIR -> Triple(ScoreFair, ScoreFairSoft, ScoreFairInk)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (isPrimary) ColorBrand.copy(alpha = 0.09f) else GlassWhitePure)
+                        .border(
+                            width = 1.dp,
+                            color = if (isPrimary) ColorBrand.copy(alpha = 0.28f) else GlassBorder,
+                            shape = RoundedCornerShape(18.dp)
+                        )
+                        .clickable(role = Role.Button) { onSelectSlot(slot.bestHour.hour) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "${slot.slotLabel} · ${slot.bestHour.formattedHour()}",
+                                style = HirupTextStyles.BodyMStrong.copy(
+                                    fontWeight = if (isPrimary) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = if (isPrimary) ColorBrand else ColorInk,
+                                maxLines = 1
+                            )
+                            if (isPrimary) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(ColorBrandSoft.copy(alpha = 0.45f))
+                                        .padding(horizontal = 7.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = "Terbaik",
+                                        style = HirupTextStyles.Caption.copy(fontSize = 10.sp, letterSpacing = 0.sp),
+                                        color = ColorBrand
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = slot.bestHour.shortSummary,
+                            style = HirupTextStyles.Caption.copy(letterSpacing = 0.sp),
+                            color = ColorInk3,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(badgeBg)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "${slot.bestHour.totalScore}",
+                            style = HirupTextStyles.LabelS.copy(fontWeight = FontWeight.SemiBold),
+                            color = badgeInk
+                        )
+                        Text(
+                            text = slot.bestHour.level.label,
+                            style = HirupTextStyles.Caption.copy(letterSpacing = 0.sp),
+                            color = badgeInk
+                        )
+                    }
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        tint = ColorInk3,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun BestHourConditionsCard(
+    title: String,
     bestHour: ScoredHour,
     onDetailClick: () -> Unit
 ) {
@@ -734,9 +1008,11 @@ private fun BestHourConditionsCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Kondisi jam ${bestHour.formattedHour()}",
+                text = title,
                 style = HirupTextStyles.TitleM,
                 color = ColorInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             Box(
