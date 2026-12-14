@@ -6,6 +6,7 @@ import androidx.room.Delete;
 import androidx.room.Insert;
 import androidx.room.OnConflictStrategy;
 import androidx.room.Query;
+import androidx.room.Update;
 
 import com.hirup.app.data.local.entity.WorkoutSessionEntity;
 
@@ -22,6 +23,9 @@ public interface WorkoutSessionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     long insert(WorkoutSessionEntity session);
+
+    @Update
+    void update(WorkoutSessionEntity session);
 
     @Delete
     void delete(WorkoutSessionEntity session);

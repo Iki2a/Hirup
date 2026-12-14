@@ -62,6 +62,7 @@ fun ProfileScreen(
     onEditName: () -> Unit,
     onSelectActivity: (String) -> Unit,
     onToggleSensitiveMode: (Boolean) -> Unit,
+    onToggleTropicalClimateMode: (Boolean) -> Unit,
     onEditActiveHours: () -> Unit,
     onToggleDaylightOnly: (Boolean) -> Unit,
     onToggleMorningSummary: (Boolean) -> Unit,
@@ -244,6 +245,14 @@ fun ProfileScreen(
                 subtitle = "Bobot udara 50%, batas AQI lebih ketat",
                 checked = prefs.sensitiveMode,
                 onCheckedChange = onToggleSensitiveMode
+            )
+
+            PreferenceToggleRow(
+                iconRes = R.drawable.ic_thermo,
+                title = "Mode iklim tropis",
+                subtitle = "Kalibrasi suhu nyaman iklim tropis",
+                checked = prefs.tropicalClimateMode,
+                onCheckedChange = onToggleTropicalClimateMode
             )
 
             PreferenceActionRow(

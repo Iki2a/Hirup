@@ -65,20 +65,58 @@ public final class SportScoreCalculator {
     }
 
     public static int calculateHeatSubScore(double apparentTemp, int humidity, @NonNull ActivityType activityType) {
+        return calculateHeatSubScore(apparentTemp, humidity, activityType, false);
+    }
+
+    public static int calculateHeatSubScore(
+            double apparentTemp,
+            int humidity,
+            @NonNull ActivityType activityType,
+            boolean tropicalClimateMode
+    ) {
+        double activityMultiplier;
+        if (activityType == ActivityType.JOGGING) {
+            activityMultiplier = 1.25;
+        } else if (activityType == ActivityType.SEPEDA) {
+            activityMultiplier = 1.15;
+        } else {
+            activityMultiplier = 0.90;
+        }
+
         double score;
+        if (tropicalClimateMode) {
+            // Tropical Indonesian baseline: 23–28°C feels comfortable, gentler penalty up to 31°C
+            if (apparentTemp >= 23.0 && apparentTemp <= 28.0) {
+                double distFromCenter = Math.abs(apparentTemp - 25.5);
+                score = 100.0 - distFromCenter * 2.0; // 95..100
+            } else if (apparentTemp > 28.0) {
+                double over = apparentTemp - 28.0;
+                if (apparentTemp <= 31.0) {
+                    score = 92.0 - over * 3.8 * activityMultiplier;
+                } else {
+                    score = 80.0 - (apparentTemp - 31.0) * 6.0 * activityMultiplier;
+                }
+            } else {
+                double under = 23.0 - apparentTemp;
+                score = 94.0 - under * 2.5;
+            }
+            if (humidity > 85) {
+                double humPenalty = (humidity - 85) * 0.75;
+                if (activityType == ActivityType.JOGGING) {
+                    humPenalty *= 1.15;
+                }
+                score -= humPenalty;
+            } else if (humidity > 78) {
+                score -= (humidity - 78) * 0.25;
+            }
+            return clamp(Math.round(score));
+        }
+
         if (apparentTemp >= 20.0 && apparentTemp <= 26.0) {
             double distFromCenter = Math.abs(apparentTemp - 23.0);
             score = 100.0 - distFromCenter * 2.5; // 92.5..100
         } else if (apparentTemp > 26.0) {
             double over = apparentTemp - 26.0;
-            double activityMultiplier;
-            if (activityType == ActivityType.JOGGING) {
-                activityMultiplier = 1.25;
-            } else if (activityType == ActivityType.SEPEDA) {
-                activityMultiplier = 1.15;
-            } else {
-                activityMultiplier = 0.90;
-            }
             if (apparentTemp <= 28.0) {
                 score = 90.0 - over * 4.0 * activityMultiplier;
             } else {
@@ -149,7 +187,7 @@ public final class SportScoreCalculator {
         boolean sensitive = prefs.sensitiveMode;
 
         int airSub = calculateAirSubScore(entity.usAqi, entity.pm25, sensitive);
-        int heatSub = calculateHeatSubScore(entity.apparentTemp, entity.humidity, activityType);
+        int heatSub = calculateHeatSubScore(entity.apparentTemp, entity.humidity, activityType, prefs.tropicalClimateMode);
         int rainSub = calculateRainSubScore(entity.precipProb, entity.precipMm);
         int uvSub = calculateUvSubScore(entity.uvIndex);
 

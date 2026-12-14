@@ -494,6 +494,7 @@ fun LogWorkoutSessionDialog(
     locations: List<SavedLocationEntity>,
     defaultActivity: String,
     defaultLocationId: Long,
+    editingSession: WorkoutSessionEntity? = null,
     onSave: (
         isoDate: String,
         startHour: Int,
@@ -505,9 +506,10 @@ fun LogWorkoutSessionDialog(
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isEditing = editingSession != null
     val today = remember { LocalDate.now() }
-    val dateOptions = remember {
-        (0..6).map { offset ->
+    val dateOptions = remember(editingSession?.id) {
+        val base = (0..2).map { offset ->
             val d = today.minusDays(offset.toLong())
             val iso = d.format(DateTimeFormatter.ISO_LOCAL_DATE)
             val label = when (offset) {
@@ -516,35 +518,52 @@ fun LogWorkoutSessionDialog(
                 else -> IndonesianFormat.formatShortDate(iso)
             }
             iso to label
+        }.toMutableList()
+        if (editingSession != null && base.none { it.first == editingSession.date }) {
+            base.add(0, editingSession.date to IndonesianFormat.formatShortDate(editingSession.date))
+        }
+        base.toList()
+    }
+
+    val initialDateIdx = remember(editingSession?.id, dateOptions) {
+        if (editingSession != null) {
+            dateOptions.indexOfFirst { it.first == editingSession.date }.coerceAtLeast(0)
+        } else 0
+    }
+    val initialLocationId = remember(editingSession?.id, locations, defaultLocationId) {
+        if (editingSession != null) {
+            locations.firstOrNull { it.name.equals(editingSession.locationName, ignoreCase = true) }?.id
+                ?: if (defaultLocationId > 0) defaultLocationId else locations.firstOrNull()?.id ?: 0L
+        } else {
+            if (defaultLocationId > 0) defaultLocationId else locations.firstOrNull()?.id ?: 0L
         }
     }
 
-    var selectedDateIndex by remember { mutableIntStateOf(0) }
-    var startHour by remember { mutableIntStateOf(17) }
-    var startMinute by remember { mutableIntStateOf(0) }
-    var durationMinutes by remember { mutableIntStateOf(45) }
-    var selectedActivity by remember { mutableStateOf(defaultActivity) }
-    var selectedLocationId by remember {
-        mutableStateOf(
-            if (defaultLocationId > 0) defaultLocationId
-            else locations.firstOrNull()?.id ?: 0L
-        )
+    var selectedDateIndex by remember(editingSession?.id) { mutableIntStateOf(initialDateIdx) }
+    var startHour by remember(editingSession?.id) { mutableIntStateOf(editingSession?.startHour ?: 17) }
+    var startMinute by remember(editingSession?.id) { mutableIntStateOf(editingSession?.startMinute ?: 0) }
+    var durationMinutes by remember(editingSession?.id) {
+        mutableIntStateOf((editingSession?.durationMinutes ?: 45).coerceIn(15, 180))
     }
+    var selectedActivity by remember(editingSession?.id) {
+        mutableStateOf(editingSession?.activityType ?: defaultActivity)
+    }
+    var selectedLocationId by remember(editingSession?.id) { mutableStateOf(initialLocationId) }
 
     val endTotalMin = (startHour * 60 + startMinute + durationMinutes) % (24 * 60)
     val endHour = endTotalMin / 60
     val endMinute = endTotalMin % 60
 
     HirupBottomSheet(
-        title = "Catat sesi olahraga",
+        title = if (isEditing) "Edit sesi olahraga" else "Catat sesi olahraga",
         subtitle = "Skor sesi & % jam terbaik dihitung otomatis",
         fitContent = true,
         onDismiss = onDismiss,
         footer = { dismissWithAction ->
             HirupPrimaryButton(
-                label = "Simpan sesi",
+                label = if (isEditing) "Simpan perubahan" else "Simpan sesi",
                 onClick = {
-                    val iso = dateOptions[selectedDateIndex].first
+                    val iso = dateOptions.getOrElse(selectedDateIndex) { dateOptions.first() }.first
                     dismissWithAction {
                         onSave(iso, startHour, startMinute, endHour, endMinute, selectedActivity, selectedLocationId)
                     }
@@ -1147,12 +1166,13 @@ fun NotificationsHistoryDialog(
 @Composable
 fun AllSessionsDialog(
     sessions: List<WorkoutSessionEntity>,
+    onEditSession: (WorkoutSessionEntity) -> Unit,
     onDeleteSession: (WorkoutSessionEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     HirupBottomSheet(
         title = "Semua sesi (${sessions.size})",
-        subtitle = "Riwayat olahraga yang tercatat di Hirup",
+        subtitle = "Ketuk sesi untuk edit, atau hapus dari riwayat",
         onDismiss = onDismiss,
         footer = { dismissWithAction ->
             SheetSecondaryButton(
@@ -1160,7 +1180,7 @@ fun AllSessionsDialog(
                 onClick = { dismissWithAction {} }
             )
         }
-    ) { _ ->
+    ) { dismissWithAction ->
         if (sessions.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -1184,13 +1204,24 @@ fun AllSessionsDialog(
             ) {
                 items(sessions, key = { it.id }) { session ->
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SessionItemCard(session = session)
+                        SessionItemCard(
+                            session = session,
+                            onClick = { dismissWithAction { onEditSession(session) } }
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(end = 8.dp),
-                            horizontalArrangement = Arrangement.End
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
                         ) {
+                            Text(
+                                text = "Edit sesi",
+                                style = HirupTextStyles.Caption,
+                                color = ColorBrand,
+                                modifier = Modifier
+                                    .clickable { dismissWithAction { onEditSession(session) } }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                             Text(
                                 text = "Hapus sesi",
                                 style = HirupTextStyles.Caption,

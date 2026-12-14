@@ -21,8 +21,8 @@ Hirup adalah aplikasi Android yang menerjemahkan data kualitas udara (AQI, PM2.5
 - **Skor Per Jam** — Grafik bar interaktif per jam dengan garis batas *Oke* (`60`), **custom glass dropdown** interval (`1–3 jam`) dengan highlight rentang batang multi-jam dan skor rata-rata, rincian sub-skor **Udara (AQI & PM2.5)**, **Suhu & Kelembapan**, **Hujan**, dan **Indeks UV**, **Pull-to-Refresh**, serta pengingat yang mengikuti jam pilihan user.
 - **Pengingat Aktif & Pusat Notifikasi** — Slide-to-confirm *"Ingatkan saya jam..."* otomatis menghilang mulus dari **Beranda** dan **Per jam** begitu aktif (tersimpan persisten dan auto-expire setelah waktunya lewat), dan dapat dibatalkan kapan saja lewat ikon lonceng **Notifikasi** atau **Profil → Preferensi**. Pusat notifikasi juga mendukung **Tandai semua dibaca**, tap per item untuk menandai dibaca, serta tombol **Clear (tong sampah)** khusus notifikasi yang sudah dibaca.
 - **Pencarian Lokasi Hybrid (POI + Area)** — Mendukung pencarian tempat spesifik (kampus, stadion, taman, landmark seperti *BINUS University*, *GBK*, *Monas*) maupun kota/kecamatan lewat kombinasi **Photon (OpenStreetMap POI)**, **Android Geocoder**, dan **Open-Meteo Geocoding** lengkap dengan debounce & bias koordinat lokasi saat ini.
-- **Riwayat Sesi** — Pelacakan sesi olahraga dengan **custom glass dropdown** filter periode (`Minggu ini`, `Bulan ini`, `Semua`), persentase terhadap jam terbaik di hari tersebut, streak jam sehat, perbandingan grafik mingguan, dan pencatatan sesi baru lewat draggable bottom sheet.
-- **Profil & Preferensi** — Pengaturan aktivitas utama, Mode Sensitif, jam aktif, filter jam terang, pengingat aktif, ringkasan pagi & peringatan udara buruk, serta manajemen lokasi tersimpan.
+- **Riwayat Sesi** — Pelacakan sesi olahraga dengan **custom glass dropdown** filter periode (`Minggu ini`, `Bulan ini`, `Semua`), persentase terhadap jam terbaik di hari tersebut, streak jam sehat, perbandingan grafik mingguan, serta pencatatan, **edit**, dan hapus sesi lewat draggable bottom sheet.
+- **Profil & Preferensi** — Pengaturan aktivitas utama, Mode Sensitif, **Mode Iklim Tropis** (opsional, default nonaktif — kalibrasi kurva suhu nyaman Indonesia & saran latihan *indoor* saat skor seharian `< 60` tanpa melonggarkan standar polusi AQI/PM2.5), jam aktif, filter jam terang, pengingat aktif, ringkasan pagi & peringatan udara buruk, serta manajemen lokasi tersimpan.
 - **Offline-First Cache** — Seluruh prakiraan, preferensi, lokasi, dan sesi disimpan lokal di Room SQLite. Jika salah satu endpoint gagal sementara, cache data asli tetap dipertahankan tanpa menimpa data dengan nilai palsu.
 
 ---
@@ -47,7 +47,7 @@ Hirup adalah aplikasi Android yang menerjemahkan data kualitas udara (AQI, PM2.5
 
 Proyek ini memisahkan layer UI dan layer logic/data secara tegas:
 
-- **UI Layer (Kotlin):** Jetpack Compose (Material 3), Poppins Typography, Glassmorphism design system dengan skala density adaptif (`0.82f`) untuk perangkat fisik beresolusi tinggi, custom glass dropdown (`HirupGlassDropdown`), `PullToRefreshBox`, draggable bottom sheets, slide-to-confirm pill, dan pre-warmed instant tab switching.
+- **UI Layer (Kotlin):** Jetpack Compose (Material 3), Poppins Typography, Glassmorphism design system dengan skala density adaptif (`0.82f`), adaptive launcher icon & splash screen kustom Hirup, custom glass dropdown (`HirupGlassDropdown`), `PullToRefreshBox`, draggable bottom sheets, slide-to-confirm pill, dan pre-warmed instant tab switching.
 - **Logic, Data & Background Layer (Java 17):**
   - **Scoring Engine:** `SportScoreCalculator.java` (termasuk pencarian jam terbaik mendatang, rentang multi-jam, dan alternatif sesi Pagi/Siang/Sore/Malam)
   - **Persistence:** Room SQLite (`2.6.1`) — `user_preferences`, `saved_locations`, `hourly_forecasts`, `workout_sessions`, `app_notifications` + `ActiveReminderStore` (`SharedPreferences`)

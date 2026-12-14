@@ -1261,13 +1261,32 @@ object IndonesianFormat {
         scoredHour: com.hirup.app.domain.model.ScoredHour?,
         activityVerb: String,
         sensitiveMode: Boolean,
-        seed: Int
+        seed: Int,
+        tropicalClimateMode: Boolean = false,
+        dayBestScore: Int = scoredHour?.totalScore ?: 100,
+        dayBestHourText: String? = scoredHour?.formattedHour()
     ): ContextualHint {
         if (scoredHour == null) {
             return ContextualHint(
                 title = "Aktifkan lokasi untuk tips akurat",
                 body = "Tips olahraga Hirup menyesuaikan kondisi AQI, suhu terasa, hujan, dan UV secara real-time di lokasimu."
             )
+        }
+
+        // Tropical Climate Mode: when every active hour stays below 60, explicitly suggest indoor workout
+        if (tropicalClimateMode && dayBestScore < 60) {
+            val bestSlot = dayBestHourText ?: scoredHour.formattedHour()
+            val indoorVariants = listOf(
+                ContextualHint(
+                    "Pertimbangkan latihan indoor",
+                    "Skor terbaik baru $dayBestScore/100 (di bawah batas oke). Latihan di dalam ruangan lebih aman—atau pilih jam $bestSlot dengan intensitas ringan."
+                ),
+                ContextualHint(
+                    "Udara kurang ideal seharian",
+                    "Tertinggi hari ini $dayBestScore/100 di jam $bestSlot. Coba sesi indoor dulu agar tetap aktif tanpa paparan polusi tinggi."
+                )
+            )
+            return indoorVariants[Math.floorMod(seed, indoorVariants.size)]
         }
 
         val candidates: List<ContextualHint> = when {

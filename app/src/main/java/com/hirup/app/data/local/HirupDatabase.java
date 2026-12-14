@@ -2,9 +2,12 @@ package com.hirup.app.data.local;
 
 import android.content.Context;
 
+import androidx.annotation.NonNull;
 import androidx.room.Database;
 import androidx.room.Room;
 import androidx.room.RoomDatabase;
+import androidx.room.migration.Migration;
+import androidx.sqlite.db.SupportSQLiteDatabase;
 
 import com.hirup.app.data.local.dao.AppNotificationDao;
 import com.hirup.app.data.local.dao.HourlyForecastDao;
@@ -28,10 +31,17 @@ import java.util.concurrent.Executors;
                 WorkoutSessionEntity.class,
                 AppNotificationEntity.class
         },
-        version = 1,
+        version = 2,
         exportSchema = false
 )
 public abstract class HirupDatabase extends RoomDatabase {
+
+    private static final Migration MIGRATION_1_2 = new Migration(1, 2) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE user_preferences ADD COLUMN tropicalClimateMode INTEGER NOT NULL DEFAULT 0");
+        }
+    };
 
     private static volatile HirupDatabase INSTANCE;
 
@@ -56,6 +66,7 @@ public abstract class HirupDatabase extends RoomDatabase {
                                     HirupDatabase.class,
                                     "hirup_database"
                             )
+                            .addMigrations(MIGRATION_1_2)
                             .fallbackToDestructiveMigration()
                             .build();
                 }

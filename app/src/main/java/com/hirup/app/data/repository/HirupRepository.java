@@ -693,6 +693,92 @@ public class HirupRepository {
         return entity;
     }
 
+    @NonNull
+    public WorkoutSessionEntity updateWorkoutSessionSync(
+            long sessionId,
+            @NonNull String isoDate,
+            int startHour,
+            int startMinute,
+            int endHour,
+            int endMinute,
+            @NonNull String activityType,
+            @NonNull SavedLocationEntity location
+    ) {
+        UserPreferencesEntity prefs = getPreferencesSync();
+        UserPreferencesEntity evalPrefs = prefs.copy();
+        evalPrefs.primaryActivity = activityType;
+
+        int startTotal = startHour * 60 + startMinute;
+        int endTotal = endHour * 60 + endMinute;
+        if (endTotal <= startTotal) {
+            endTotal = startTotal + 30;
+            endHour = (endTotal / 60) % 24;
+            endMinute = endTotal % 60;
+        }
+        int durationMinutes = endTotal - startTotal;
+
+        List<HourlyForecastEntity> dayForecasts = forecastDao.getForecastsForLocationAndDateSync(location.id, isoDate);
+        if (dayForecasts.isEmpty()) {
+            List<HourlyForecastEntity> allLoc = forecastDao.getForecastsForLocationSync(location.id);
+            if (!allLoc.isEmpty()) {
+                String fallbackDate = allLoc.get(0).date;
+                for (HourlyForecastEntity f : allLoc) {
+                    if (fallbackDate.equals(f.date)) {
+                        dayForecasts.add(f);
+                    }
+                }
+            }
+        }
+
+        int sessionScore;
+        int bestHourScore;
+
+        if (!dayForecasts.isEmpty()) {
+            List<ScoredHour> scoredAll = SportScoreCalculator.scoreDayFiltered(dayForecasts, evalPrefs);
+            ScoredHour best = SportScoreCalculator.findBestHour(scoredAll);
+            bestHourScore = best != null ? best.totalScore : 78;
+
+            int sumScore = 0;
+            int count = 0;
+            for (HourlyForecastEntity f : dayForecasts) {
+                if (f.hour >= startHour && f.hour <= Math.max(startHour, endHour)) {
+                    sumScore += SportScoreCalculator.scoreHour(f, evalPrefs).totalScore;
+                    count++;
+                }
+            }
+            if (count > 0) {
+                sessionScore = Math.round((float) sumScore / count);
+            } else {
+                HourlyForecastEntity nearest = findNearestHour(dayForecasts, startHour);
+                sessionScore = nearest != null ? SportScoreCalculator.scoreHour(nearest, evalPrefs).totalScore : 65;
+            }
+        } else {
+            bestHourScore = 78;
+            sessionScore = (startHour >= 16 && startHour <= 18) ? 76 : (startHour <= 7 ? 56 : 64);
+        }
+
+        int percentageOfBest = bestHourScore > 0
+                ? Math.min(100, Math.round((sessionScore * 100f) / bestHourScore))
+                : 100;
+
+        WorkoutSessionEntity entity = new WorkoutSessionEntity(
+                isoDate,
+                startHour,
+                startMinute,
+                endHour,
+                endMinute,
+                durationMinutes,
+                activityType,
+                location.name,
+                sessionScore,
+                bestHourScore,
+                percentageOfBest
+        );
+        entity.id = sessionId;
+        sessionDao.update(entity);
+        return entity;
+    }
+
     public void deleteSessionSync(@NonNull WorkoutSessionEntity session) {
         sessionDao.delete(session);
     }

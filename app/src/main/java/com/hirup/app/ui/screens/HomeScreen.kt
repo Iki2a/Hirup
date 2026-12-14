@@ -464,7 +464,10 @@ fun HomeScreen(
                 scoredHour = hintReferenceHour,
                 activityVerb = activity.verb,
                 sensitiveMode = state.preferences.sensitiveMode,
-                seed = hintSeed
+                seed = hintSeed,
+                tropicalClimateMode = state.preferences.tropicalClimateMode,
+                dayBestScore = recommendedTarget?.totalScore ?: (hintReferenceHour?.totalScore ?: 100),
+                dayBestHourText = recommendedTarget?.formattedHour()
             )
             DarkInsightCard {
                 Row(

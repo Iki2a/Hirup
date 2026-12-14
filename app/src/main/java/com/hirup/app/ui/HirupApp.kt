@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import java.time.LocalTime
+import com.hirup.app.data.local.entity.WorkoutSessionEntity
 import com.hirup.app.domain.model.HirupUiState
 import com.hirup.app.ui.components.FloatingNav
 import com.hirup.app.ui.components.HirupBackground
@@ -169,6 +170,7 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
     var showLocationPicker by remember { mutableStateOf(false) }
     var showAddLocation by remember { mutableStateOf(false) }
     var showLogSession by remember { mutableStateOf(false) }
+    var editingSession by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
     var showActiveHours by remember { mutableStateOf(false) }
     var showEditName by remember { mutableStateOf(false) }
     var showScoreInfo by remember { mutableStateOf(false) }
@@ -255,7 +257,14 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
                                 HirupTab.HISTORY -> HistoryScreen(
                                     state = uiState,
                                     onSelectPeriod = { viewModel.selectHistoryPeriod(it) },
-                                    onOpenLogSession = { showLogSession = true },
+                                    onOpenLogSession = {
+                                        editingSession = null
+                                        showLogSession = true
+                                    },
+                                    onEditSession = { session ->
+                                        editingSession = session
+                                        showLogSession = true
+                                    },
                                     onOpenAllSessions = { showAllSessions = true },
                                     onScheduleReminder = { hour, score ->
                                         viewModel.scheduleBestHourReminder(hour, score)
@@ -269,6 +278,7 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
                                     onEditName = { showEditName = true },
                                     onSelectActivity = { viewModel.updatePrimaryActivity(it) },
                                     onToggleSensitiveMode = { viewModel.updateSensitiveMode(it) },
+                                    onToggleTropicalClimateMode = { viewModel.updateTropicalClimateMode(it) },
                                     onEditActiveHours = { showActiveHours = true },
                                     onToggleDaylightOnly = { viewModel.updateDaylightOnly(it) },
                                     onToggleMorningSummary = { viewModel.updateMorningSummary(it) },
@@ -348,14 +358,23 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
     }
 
     if (showLogSession) {
+        val currentEditing = editingSession
         LogWorkoutSessionDialog(
             locations = uiState.savedLocations,
             defaultActivity = uiState.preferences.primaryActivity,
             defaultLocationId = uiState.primaryLocation?.id ?: 0L,
+            editingSession = currentEditing,
             onSave = { date, sh, sm, eh, em, act, locId ->
-                viewModel.logWorkoutSession(date, sh, sm, eh, em, act, locId)
+                if (currentEditing != null) {
+                    viewModel.updateWorkoutSession(currentEditing.id, date, sh, sm, eh, em, act, locId)
+                } else {
+                    viewModel.logWorkoutSession(date, sh, sm, eh, em, act, locId)
+                }
             },
-            onDismiss = { showLogSession = false }
+            onDismiss = {
+                showLogSession = false
+                editingSession = null
+            }
         )
     }
 
@@ -398,6 +417,11 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
     if (showAllSessions) {
         AllSessionsDialog(
             sessions = uiState.historySummary?.filteredSessions.orEmpty(),
+            onEditSession = { session ->
+                showAllSessions = false
+                editingSession = session
+                showLogSession = true
+            },
             onDeleteSession = { viewModel.deleteWorkoutSession(it) },
             onDismiss = { showAllSessions = false }
         )
