@@ -6,6 +6,14 @@ Hirup adalah aplikasi Android yang menerjemahkan data kualitas udara (AQI, PM2.5
 
 ---
 
+## Preview Aplikasi
+
+| Beranda | Per Jam | Riwayat | Profil |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/beranda.png" alt="Beranda" width="200" /> | <img src="docs/screenshots/per_jam.png" alt="Skor per jam" width="200" /> | <img src="docs/screenshots/riwayat.png" alt="Riwayat" width="200" /> | <img src="docs/screenshots/profil.png" alt="Profil" width="200" /> |
+
+---
+
 ## Fitur Utama
 
 - **Onboarding 3 Langkah** — Input nama panggilan (dengan validasi), pilihan aktivitas utama (`Jalan`, `Jogging`, `Sepeda`), pengaturan Mode Sensitif, dan rentang jam aktif harian. Permintaan izin lokasi & notifikasi berjalan otomatis setelah onboarding selesai.
