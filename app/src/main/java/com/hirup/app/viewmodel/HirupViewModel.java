@@ -1,0 +1,801 @@
+package com.hirup.app.viewmodel;
+
+import android.app.Application;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.lifecycle.AndroidViewModel;
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MediatorLiveData;
+
+import com.hirup.app.data.local.HirupDatabase;
+import com.hirup.app.data.local.entity.AppNotificationEntity;
+import com.hirup.app.data.local.entity.HourlyForecastEntity;
+import com.hirup.app.data.local.entity.SavedLocationEntity;
+import com.hirup.app.data.local.entity.UserPreferencesEntity;
+import com.hirup.app.data.local.entity.WorkoutSessionEntity;
+import com.hirup.app.data.remote.dto.GeocodingResponse;
+import com.hirup.app.data.repository.HirupRepository;
+import com.hirup.app.domain.SportScoreCalculator;
+import com.hirup.app.domain.model.ActivityType;
+import com.hirup.app.domain.model.DailyChartBar;
+import com.hirup.app.domain.model.DaySummary;
+import com.hirup.app.domain.model.HabitInsight;
+import com.hirup.app.domain.model.HirupUiState;
+import com.hirup.app.domain.model.HistorySummary;
+import com.hirup.app.domain.model.ScoredHour;
+import com.hirup.app.location.LocationHelper;
+import com.hirup.app.worker.WorkScheduler;
+
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+public class HirupViewModel extends AndroidViewModel {
+
+    private final HirupRepository repository;
+    private final LocationHelper locationHelper;
+
+    private final MediatorLiveData<HirupUiState> uiState = new MediatorLiveData<>();
+
+    private UserPreferencesEntity latestPrefs = UserPreferencesEntity.createDefault();
+    private List<SavedLocationEntity> latestLocations = Collections.emptyList();
+    private List<WorkoutSessionEntity> latestSessions = Collections.emptyList();
+    private List<AppNotificationEntity> latestNotifications = Collections.emptyList();
+    private List<HourlyForecastEntity> cachedForecastsForPrimary = Collections.emptyList();
+
+    private long activePrimaryLocationId = -1L;
+    private boolean initialized = false;
+    private boolean isLoading = false;
+    private boolean isOffline = false;
+    @Nullable
+    private String errorMessage = null;
+    @Nullable
+    private String locationErrorMessage = null;
+    @Nullable
+    private String snackbarMessage = null;
+
+    private int selectedHomeTimeChip = 0;
+    private int selectedHourlyDayTab = 0;
+    private int selectedHourlyHour = -1;
+    private int selectedHourlyInterval = 1;
+    private int selectedHistoryPeriod = 0;
+
+    private boolean isSearchingLocations = false;
+    private List<GeocodingResponse.GeocodingResult> searchResults = Collections.emptyList();
+    private long lastUpdatedMillis = 0L;
+
+    public HirupViewModel(@NonNull Application application) {
+        super(application);
+        this.repository = new HirupRepository(application);
+        this.locationHelper = new LocationHelper(application);
+
+        uiState.setValue(HirupUiState.initial());
+
+        uiState.addSource(repository.observePreferences(), prefs -> {
+            if (prefs != null) {
+                latestPrefs = prefs;
+                initialized = true;
+                rebuildState();
+            }
+        });
+
+        uiState.addSource(repository.observeLocations(), locations -> {
+            if (locations != null) {
+                latestLocations = locations;
+                SavedLocationEntity primary = findPrimary(locations);
+                if (primary != null && primary.id != activePrimaryLocationId) {
+                    activePrimaryLocationId = primary.id;
+                    loadCachedAndSyncLocation(primary, true);
+                } else {
+                    rebuildState();
+                }
+            }
+        });
+
+        uiState.addSource(repository.observeSessions(), sessions -> {
+            if (sessions != null) {
+                latestSessions = sessions;
+                rebuildState();
+            }
+        });
+
+        uiState.addSource(repository.observeNotifications(), notifications -> {
+            if (notifications != null) {
+                latestNotifications = notifications;
+                rebuildState();
+            }
+        });
+
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            repository.ensureSeedDataSync();
+            SavedLocationEntity primary = repository.getPrimaryLocationSync();
+            if (primary != null) {
+                activePrimaryLocationId = primary.id;
+                loadCachedAndSyncLocation(primary, true);
+            } else {
+                isLoading = false;
+                rebuildState();
+            }
+        });
+    }
+
+    public LiveData<HirupUiState> getUiState() {
+        return uiState;
+    }
+
+    private void loadCachedAndSyncLocation(@NonNull SavedLocationEntity location, boolean fetchRemote) {
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            List<HourlyForecastEntity> cached = repository.getCachedForecastsSync(location.id);
+            cachedForecastsForPrimary = cached;
+            long maxCachedFetch = findLatestFetchMillis(cached);
+            if (maxCachedFetch > 0) {
+                lastUpdatedMillis = maxCachedFetch;
+            }
+            if (fetchRemote) {
+                isLoading = true;
+                rebuildState();
+
+                HirupRepository.SyncResult result = repository.fetchAndCacheForecastSync(location);
+                List<HourlyForecastEntity> refreshed = repository.getCachedForecastsSync(location.id);
+                cachedForecastsForPrimary = refreshed;
+                long maxRefreshedFetch = findLatestFetchMillis(refreshed);
+                if (maxRefreshedFetch > 0) {
+                    lastUpdatedMillis = maxRefreshedFetch;
+                }
+                isLoading = false;
+                isOffline = !result.fromNetwork;
+                errorMessage = result.fromNetwork ? null : result.errorMessage;
+                rebuildState();
+            } else {
+                isLoading = false;
+                rebuildState();
+            }
+        });
+    }
+
+    private long findLatestFetchMillis(@NonNull List<HourlyForecastEntity> items) {
+        long latest = 0L;
+        for (HourlyForecastEntity item : items) {
+            if (item.fetchedAtMillis > latest) {
+                latest = item.fetchedAtMillis;
+            }
+        }
+        return latest;
+    }
+
+    public void refreshForecast() {
+        SavedLocationEntity primary = findPrimary(latestLocations);
+        if (primary != null) {
+            loadCachedAndSyncLocation(primary, true);
+        }
+    }
+
+    public void onLocationPermissionDenied() {
+        isLoading = false;
+        locationErrorMessage = "Lokasi harus hidup dan diizinkan agar Hirup dapat membaca kualitas udara di lokasimu.";
+        rebuildState();
+    }
+
+    public void refreshGpsLocation() {
+        if (!locationHelper.hasLocationPermission()) {
+            onLocationPermissionDenied();
+            return;
+        }
+        if (!locationHelper.isLocationServiceEnabled()) {
+            isLoading = false;
+            locationErrorMessage = "Lokasi (GPS) perangkat mati. Hidupkan lokasi terlebih dahulu agar Hirup dapat mendeteksi daerahmu.";
+            snackbarMessage = "Lokasi (GPS) harus hidup.";
+            rebuildState();
+            return;
+        }
+        isLoading = true;
+        locationErrorMessage = null;
+        rebuildState();
+
+        locationHelper.fetchCurrentLocation(new LocationHelper.LocationCallback() {
+            @Override
+            public void onLocationResolved(@NonNull String name, @NonNull String subtitle, double lat, double lon) {
+                HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+                    repository.updateOrInsertGpsLocationSync(name, subtitle, lat, lon, true);
+                    SavedLocationEntity primary = repository.getPrimaryLocationSync();
+                    if (primary != null) {
+                        activePrimaryLocationId = primary.id;
+                        locationErrorMessage = null;
+                        snackbarMessage = "Lokasi GPS diperbarui ke " + name;
+                        loadCachedAndSyncLocation(primary, true);
+                    }
+                });
+            }
+
+            @Override
+            public void onLocationError(@NonNull String message) {
+                isLoading = false;
+                locationErrorMessage = message;
+                snackbarMessage = message;
+                rebuildState();
+            }
+        });
+    }
+
+    public void completeOnboarding(
+            @NonNull String userName,
+            @NonNull String primaryActivity,
+            boolean sensitiveMode,
+            int activeStartHour,
+            int activeEndHour
+    ) {
+        String cleanName = userName.trim().isEmpty() ? "Raka Pratama" : userName.trim();
+        UserPreferencesEntity updated = latestPrefs.copy();
+        updated.userName = cleanName;
+        updated.primaryActivity = primaryActivity;
+        updated.sensitiveMode = sensitiveMode;
+        updated.activeStartHour = activeStartHour;
+        updated.activeEndHour = activeEndHour;
+        updated.onboardingCompleted = true;
+
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            repository.savePreferencesSync(updated);
+            WorkScheduler.updateMorningSummarySchedule(getApplication(), updated.morningSummaryEnabled);
+        });
+        if (locationHelper.hasLocationPermission()) {
+            refreshGpsLocation();
+        }
+    }
+
+    public void updateUserName(@NonNull String newName) {
+        String clean = newName.trim();
+        if (clean.isEmpty()) return;
+        UserPreferencesEntity updated = latestPrefs.copy();
+        updated.userName = clean;
+        savePrefsAsync(updated);
+    }
+
+    public void updatePrimaryActivity(@NonNull String activityCode) {
+        UserPreferencesEntity updated = latestPrefs.copy();
+        updated.primaryActivity = activityCode;
+        savePrefsAsync(updated);
+    }
+
+    public void updateSensitiveMode(boolean enabled) {
+        UserPreferencesEntity updated = latestPrefs.copy();
+        updated.sensitiveMode = enabled;
+        savePrefsAsync(updated);
+    }
+
+    public void updateActiveHours(int startHour, int endHour) {
+        int s = Math.max(0, Math.min(22, startHour));
+        int e = Math.max(s + 1, Math.min(23, endHour));
+        UserPreferencesEntity updated = latestPrefs.copy();
+        updated.activeStartHour = s;
+        updated.activeEndHour = e;
+        savePrefsAsync(updated);
+    }
+
+    public void updateDaylightOnly(boolean enabled) {
+        UserPreferencesEntity updated = latestPrefs.copy();
+        updated.daylightOnly = enabled;
+        savePrefsAsync(updated);
+    }
+
+    public void updateMorningSummary(boolean enabled) {
+        UserPreferencesEntity updated = latestPrefs.copy();
+        updated.morningSummaryEnabled = enabled;
+        savePrefsAsync(updated);
+        WorkScheduler.updateMorningSummarySchedule(getApplication(), enabled);
+    }
+
+    public void updateBadAirAlert(boolean enabled) {
+        UserPreferencesEntity updated = latestPrefs.copy();
+        updated.badAirAlertEnabled = enabled;
+        savePrefsAsync(updated);
+    }
+
+    private void savePrefsAsync(@NonNull UserPreferencesEntity updated) {
+        latestPrefs = updated;
+        rebuildState();
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> repository.savePreferencesSync(updated));
+    }
+
+    public void selectPrimaryLocation(long locationId) {
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            repository.setPrimaryLocationSync(locationId);
+            SavedLocationEntity primary = repository.getPrimaryLocationSync();
+            if (primary != null) {
+                activePrimaryLocationId = primary.id;
+                selectedHourlyHour = -1;
+                loadCachedAndSyncLocation(primary, true);
+            }
+        });
+    }
+
+    public void searchLocations(@NonNull String query) {
+        if (query.trim().length() < 2) {
+            searchResults = Collections.emptyList();
+            isSearchingLocations = false;
+            rebuildState();
+            return;
+        }
+        isSearchingLocations = true;
+        rebuildState();
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            List<GeocodingResponse.GeocodingResult> results = repository.searchLocationsSync(query);
+            searchResults = results;
+            isSearchingLocations = false;
+            rebuildState();
+        });
+    }
+
+    public void clearLocationSearch() {
+        searchResults = Collections.emptyList();
+        isSearchingLocations = false;
+        rebuildState();
+    }
+
+    public void addLocationFromSearch(@NonNull GeocodingResponse.GeocodingResult result, boolean makePrimary) {
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            SavedLocationEntity entity = new SavedLocationEntity(
+                    result.name != null ? result.name : "Lokasi Baru",
+                    result.buildSubtitle(),
+                    result.latitude,
+                    result.longitude,
+                    makePrimary,
+                    false
+            );
+            long id = repository.addLocationSync(entity, makePrimary);
+            entity.id = id;
+            searchResults = Collections.emptyList();
+            isSearchingLocations = false;
+            locationErrorMessage = null;
+            snackbarMessage = "Lokasi " + entity.name + " ditambahkan.";
+            if (makePrimary) {
+                activePrimaryLocationId = id;
+                selectedHourlyHour = -1;
+                loadCachedAndSyncLocation(entity, true);
+            } else {
+                rebuildState();
+            }
+        });
+    }
+
+    public void deleteLocation(@NonNull SavedLocationEntity location) {
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            repository.deleteLocationSync(location);
+            SavedLocationEntity primary = repository.getPrimaryLocationSync();
+            if (primary != null && primary.id != activePrimaryLocationId) {
+                activePrimaryLocationId = primary.id;
+                loadCachedAndSyncLocation(primary, true);
+            } else {
+                rebuildState();
+            }
+        });
+    }
+
+    public void selectHomeTimeChip(int chipIndex) {
+        selectedHomeTimeChip = chipIndex;
+        rebuildState();
+    }
+
+    public void selectHourlyDayTab(int tabIndex) {
+        selectedHourlyDayTab = tabIndex;
+        selectedHourlyHour = -1; // reset to best hour of that day
+        rebuildState();
+    }
+
+    public void selectHourlyHour(int hour) {
+        selectedHourlyHour = hour;
+        rebuildState();
+    }
+
+    public void selectHourlyInterval(int intervalHours) {
+        selectedHourlyInterval = intervalHours;
+        rebuildState();
+    }
+
+    public void selectHistoryPeriod(int periodIndex) {
+        selectedHistoryPeriod = periodIndex;
+        rebuildState();
+    }
+
+    public void logWorkoutSession(
+            @NonNull String isoDate,
+            int startHour,
+            int startMinute,
+            int endHour,
+            int endMinute,
+            @NonNull String activityType,
+            long locationId
+    ) {
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            SavedLocationEntity loc = null;
+            for (SavedLocationEntity item : latestLocations) {
+                if (item.id == locationId) {
+                    loc = item;
+                    break;
+                }
+            }
+            if (loc == null) {
+                loc = repository.getPrimaryLocationSync();
+            }
+            if (loc == null) return;
+
+            WorkoutSessionEntity saved = repository.logWorkoutSessionSync(
+                    isoDate, startHour, startMinute, endHour, endMinute, activityType, loc
+            );
+            snackbarMessage = String.format(
+                    Locale.US,
+                    "Sesi dicatat · Skor %d (%d%% dari jam terbaik)",
+                    saved.sessionScore, saved.percentageOfBest
+            );
+            rebuildState();
+        });
+    }
+
+    public void deleteWorkoutSession(@NonNull WorkoutSessionEntity session) {
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
+            repository.deleteSessionSync(session);
+            snackbarMessage = "Sesi dihapus.";
+            rebuildState();
+        });
+    }
+
+    public void scheduleBestHourReminder(int targetHour, int score) {
+        SavedLocationEntity primary = findPrimary(latestLocations);
+        String locName = primary != null ? primary.name : "lokasimu";
+        ActivityType activity = ActivityType.fromCode(latestPrefs.primaryActivity);
+        String reminderTime = WorkScheduler.scheduleBestHourReminder(
+                getApplication(),
+                targetHour,
+                activity.getVerb(),
+                locName,
+                score
+        );
+
+        HirupDatabase.DATABASE_EXECUTOR.execute(() -> repository.logNotificationSync(
+                "Pengingat dijadwalkan · " + reminderTime,
+                String.format(
+                        Locale.US,
+                        "Hirup akan mengingatkanmu jam %s (15 menit sebelum jam %02d.00 di %s).",
+                        reminderTime, targetHour, locName
+                ),
+                "REMINDER"
+        ));
+
+        snackbarMessage = "Pengingat diatur untuk jam " + reminderTime;
+        rebuildState();
+    }
+
+    public void markAllNotificationsRead() {
+        HirupDatabase.DATABASE_EXECUTOR.execute(repository::markNotificationsReadSync);
+    }
+
+    public void clearSnackbar() {
+        if (snackbarMessage != null) {
+            snackbarMessage = null;
+            rebuildState();
+        }
+    }
+
+    private void rebuildState() {
+        SavedLocationEntity primary = findPrimary(latestLocations);
+
+        LocalDate todayDate = LocalDate.now();
+        String todayStr = todayDate.format(DateTimeFormatter.ISO_LOCAL_DATE);
+        String tomorrowStr = todayDate.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE);
+
+        List<HourlyForecastEntity> todayRaw = new ArrayList<>();
+        List<HourlyForecastEntity> tomorrowRaw = new ArrayList<>();
+
+        for (HourlyForecastEntity f : cachedForecastsForPrimary) {
+            if (todayStr.equals(f.date)) {
+                todayRaw.add(f);
+            } else if (tomorrowStr.equals(f.date)) {
+                tomorrowRaw.add(f);
+            }
+        }
+
+        // If offline and cached dates are from an earlier day, gracefully use earliest/second available cached dates
+        if (todayRaw.isEmpty() && !cachedForecastsForPrimary.isEmpty()) {
+            String firstCachedDate = cachedForecastsForPrimary.get(0).date;
+            String secondCachedDate = null;
+            for (HourlyForecastEntity f : cachedForecastsForPrimary) {
+                if (firstCachedDate.equals(f.date)) {
+                    todayRaw.add(f);
+                } else {
+                    if (secondCachedDate == null) secondCachedDate = f.date;
+                    if (secondCachedDate.equals(f.date)) {
+                        tomorrowRaw.add(f);
+                    }
+                }
+            }
+        }
+
+        DaySummary todaySummary = buildDaySummary(todayStr, todayRaw, latestPrefs, true);
+        DaySummary tomorrowSummary = buildDaySummary(tomorrowStr, tomorrowRaw, latestPrefs, false);
+
+        DaySummary activeHourlyDay = (selectedHourlyDayTab == 0) ? todaySummary : tomorrowSummary;
+        int resolvedSelectedHour = selectedHourlyHour;
+        if (activeHourlyDay != null && !activeHourlyDay.hours.isEmpty()) {
+            boolean exists = false;
+            for (ScoredHour h : activeHourlyDay.hours) {
+                if (h.hour == resolvedSelectedHour) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                ScoredHour bestWindow = SportScoreCalculator.findBestWindowStart(
+                        activeHourlyDay.hours, selectedHourlyInterval
+                );
+                resolvedSelectedHour = bestWindow != null
+                        ? bestWindow.hour
+                        : activeHourlyDay.hours.get(0).hour;
+            }
+        } else if (resolvedSelectedHour < 0) {
+            resolvedSelectedHour = 17;
+        }
+
+        HistorySummary historySummary = buildHistorySummary(
+                latestSessions,
+                todaySummary,
+                tomorrowSummary,
+                primary,
+                latestPrefs,
+                selectedHistoryPeriod
+        );
+
+        HirupUiState snapshot = new HirupUiState(
+                initialized,
+                isLoading,
+                isOffline,
+                errorMessage,
+                locationErrorMessage,
+                snackbarMessage,
+                latestPrefs,
+                new ArrayList<>(latestLocations),
+                primary,
+                todaySummary,
+                tomorrowSummary,
+                selectedHomeTimeChip,
+                selectedHourlyDayTab,
+                resolvedSelectedHour,
+                selectedHourlyInterval,
+                selectedHistoryPeriod,
+                historySummary,
+                new ArrayList<>(latestNotifications),
+                isSearchingLocations,
+                new ArrayList<>(searchResults),
+                lastUpdatedMillis
+        );
+
+        uiState.postValue(snapshot);
+    }
+
+    @Nullable
+    private DaySummary buildDaySummary(
+            String dateStr,
+            List<HourlyForecastEntity> raw,
+            UserPreferencesEntity prefs,
+            boolean isToday
+    ) {
+        if (raw.isEmpty()) return null;
+        List<ScoredHour> scored = SportScoreCalculator.scoreDayFiltered(raw, prefs);
+        if (scored.isEmpty()) return null;
+
+        ScoredHour best = SportScoreCalculator.findBestHour(scored);
+        ScoredHour current;
+        if (isToday) {
+            int nowHour = LocalTime.now().getHour();
+            current = findClosestScoredHour(scored, nowHour);
+        } else {
+            current = scored.get(0);
+        }
+        return new DaySummary(dateStr, scored, best, current);
+    }
+
+    @NonNull
+    private ScoredHour findClosestScoredHour(@NonNull List<ScoredHour> hours, int targetHour) {
+        ScoredHour closest = hours.get(0);
+        int bestDiff = Math.abs(closest.hour - targetHour);
+        for (ScoredHour h : hours) {
+            int diff = Math.abs(h.hour - targetHour);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                closest = h;
+            }
+        }
+        return closest;
+    }
+
+    @NonNull
+    private HistorySummary buildHistorySummary(
+            @NonNull List<WorkoutSessionEntity> allSessions,
+            @Nullable DaySummary todaySummary,
+            @Nullable DaySummary tomorrowSummary,
+            @Nullable SavedLocationEntity primary,
+            @NonNull UserPreferencesEntity prefs,
+            int periodIndex
+    ) {
+        LocalDate today = LocalDate.now();
+        LocalDate startOfWeek = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        LocalDate startOfMonth = today.withDayOfMonth(1);
+
+        List<WorkoutSessionEntity> filtered = new ArrayList<>();
+        for (WorkoutSessionEntity s : allSessions) {
+            LocalDate d = parseIsoDate(s.date);
+            if (d == null) {
+                filtered.add(s);
+                continue;
+            }
+            if (periodIndex == 0) {
+                if (!d.isBefore(startOfWeek) && !d.isAfter(startOfWeek.plusDays(6))) {
+                    filtered.add(s);
+                }
+            } else if (periodIndex == 1) {
+                if (!d.isBefore(startOfMonth)) {
+                    filtered.add(s);
+                }
+            } else {
+                filtered.add(s);
+            }
+        }
+
+        int total = filtered.size();
+        int sumScore = 0;
+        int healthy = 0;
+        for (WorkoutSessionEntity s : filtered) {
+            sumScore += s.sessionScore;
+            if (s.sessionScore >= 60) healthy++;
+        }
+        int avgScore = total > 0 ? Math.round((float) sumScore / total) : 0;
+
+        // Calculate consecutive healthy streak from newest sessions
+        int streak = 0;
+        for (WorkoutSessionEntity s : allSessions) {
+            if (s.sessionScore >= 60) {
+                streak++;
+            } else {
+                break;
+            }
+        }
+
+        String verb = ActivityType.fromCode(prefs.primaryActivity).getDisplayName();
+        String streakSubtitle;
+        if (streak >= 3) {
+            streakSubtitle = verb + " di jam sehat minggu ini konsisten.";
+        } else if (streak > 0) {
+            streakSubtitle = "Pertahankan pola latihan di jam udara bersih.";
+        } else {
+            streakSubtitle = "Catat sesi pertamamu lewat tombol + di bawah.";
+        }
+
+        // Build Mon-Sun weekly bars
+        Map<String, WorkoutSessionEntity> sessionByDate = new HashMap<>();
+        for (WorkoutSessionEntity s : allSessions) {
+            if (!sessionByDate.containsKey(s.date)) {
+                sessionByDate.put(s.date, s);
+            }
+        }
+
+        String[] dayLabels = {"Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"};
+        int todayBest = (todaySummary != null && todaySummary.bestHour != null) ? todaySummary.bestHour.totalScore : 78;
+        int tomorrowBest = (tomorrowSummary != null && tomorrowSummary.bestHour != null) ? tomorrowSummary.bestHour.totalScore : 81;
+
+        List<DailyChartBar> weeklyBars = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            LocalDate day = startOfWeek.plusDays(i);
+            String iso = day.format(DateTimeFormatter.ISO_LOCAL_DATE);
+            boolean isDayToday = day.equals(today);
+            boolean isFuture = day.isAfter(today);
+
+            WorkoutSessionEntity sess = sessionByDate.get(iso);
+            Integer sessScore = sess != null ? sess.sessionScore : null;
+
+            int barBestScore;
+            if (isDayToday) {
+                barBestScore = todayBest;
+            } else if (day.equals(today.plusDays(1))) {
+                barBestScore = tomorrowBest;
+            } else if (sess != null && sess.bestHourScore > 0) {
+                barBestScore = sess.bestHourScore;
+            } else {
+                // Use today's baseline adjusted slightly for non-cached days
+                barBestScore = Math.max(62, Math.min(86, todayBest + ((i % 3) - 1) * 4));
+            }
+
+            weeklyBars.add(new DailyChartBar(
+                    dayLabels[i],
+                    iso,
+                    barBestScore,
+                    sessScore,
+                    isDayToday,
+                    isFuture
+            ));
+        }
+
+        // Build habit insight
+        int bestHourNum = (todaySummary != null && todaySummary.bestHour != null)
+                ? todaySummary.bestHour.hour
+                : 17;
+        String locName = primary != null ? primary.name : "lokasimu";
+        String actVerb = ActivityType.fromCode(prefs.primaryActivity).getVerb();
+
+        HabitInsight insight;
+        if (!allSessions.isEmpty()) {
+            Map<Integer, List<Integer>> scoresByHour = new HashMap<>();
+            for (WorkoutSessionEntity s : allSessions) {
+                scoresByHour.computeIfAbsent(s.startHour, k -> new ArrayList<>()).add(s.sessionScore);
+            }
+            int commonHour = allSessions.get(0).startHour;
+            int maxFreq = 0;
+            for (Map.Entry<Integer, List<Integer>> entry : scoresByHour.entrySet()) {
+                if (entry.getValue().size() > maxFreq) {
+                    maxFreq = entry.getValue().size();
+                    commonHour = entry.getKey();
+                }
+            }
+            List<Integer> commonScores = scoresByHour.get(commonHour);
+            int commonAvg = 0;
+            if (commonScores != null && !commonScores.isEmpty()) {
+                int sum = 0;
+                for (int sc : commonScores) sum += sc;
+                commonAvg = Math.round((float) sum / commonScores.size());
+            }
+
+            String title = String.format(Locale.US, "Kamu sering %s jam %02d.00", actVerb, commonHour);
+            String body = String.format(
+                    Locale.US,
+                    "Rata-rata skornya %d. Hari ini, jam %02d.00 di %s mencapai skor %d.",
+                    commonAvg, bestHourNum, locName, todayBest
+            );
+            String cta = String.format(Locale.US, "Ingatkan jam %02d.00", bestHourNum);
+            insight = new HabitInsight(title, body, bestHourNum, cta);
+        } else {
+            String title = String.format(Locale.US, "Jam terbaik hari ini %02d.00", bestHourNum);
+            String body = String.format(
+                    Locale.US,
+                    "Skor mencapai %d di %s. Catat sesimu agar Hirup bisa menganalisis kebiasaan olahragamu.",
+                    todayBest, locName
+            );
+            String cta = String.format(Locale.US, "Ingatkan jam %02d.00", bestHourNum);
+            insight = new HabitInsight(title, body, bestHourNum, cta);
+        }
+
+        return new HistorySummary(
+                total,
+                avgScore,
+                healthy,
+                streak,
+                streakSubtitle,
+                weeklyBars,
+                insight,
+                filtered
+        );
+    }
+
+    @Nullable
+    private SavedLocationEntity findPrimary(@NonNull List<SavedLocationEntity> locations) {
+        for (SavedLocationEntity loc : locations) {
+            if (loc.isPrimary) return loc;
+        }
+        return locations.isEmpty() ? null : locations.get(0);
+    }
+
+    @Nullable
+    private LocalDate parseIsoDate(@Nullable String iso) {
+        if (iso == null || iso.isEmpty()) return null;
+        try {
+            return LocalDate.parse(iso, DateTimeFormatter.ISO_LOCAL_DATE);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+}
