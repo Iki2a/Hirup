@@ -33,3 +33,8 @@ captures/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local Gradle wrapper scripts/jar
+gradlew
+gradlew.bat
+gradle/wrapper/gradle-wrapper.jar
