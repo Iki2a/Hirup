@@ -1,10 +1,14 @@
 package com.hirup.app.domain.model;
 
+import androidx.annotation.Nullable;
+
 public class DailyChartBar {
 
     public final String dayLabel;      // Sen, Sel, Rab, Kam, Jum, Sab, Min
     public final String isoDate;
-    public final int bestScore;        // 0..100
+    @Nullable
+    public final Integer bestScore;    // 0..100, or null when no real data/forecast exists
+    @Nullable
     public final Integer sessionScore; // null if user did not work out that day
     public final boolean isToday;
     public final boolean isForecast;
@@ -12,8 +16,8 @@ public class DailyChartBar {
     public DailyChartBar(
             String dayLabel,
             String isoDate,
-            int bestScore,
-            Integer sessionScore,
+            @Nullable Integer bestScore,
+            @Nullable Integer sessionScore,
             boolean isToday,
             boolean isForecast
     ) {

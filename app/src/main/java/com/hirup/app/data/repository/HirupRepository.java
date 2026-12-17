@@ -214,7 +214,8 @@ public class HirupRepository {
                 location.longitude,
                 "pm2_5,us_aqi,uv_index",
                 "auto",
-                2
+                2,
+                7
         ).execute());
 
         Response<WeatherForecastResponse> weatherResp = executeWithRetry(() -> weatherService.getWeatherForecast(
@@ -222,7 +223,8 @@ public class HirupRepository {
                 location.longitude,
                 "apparent_temperature,relative_humidity_2m,precipitation_probability,precipitation",
                 "auto",
-                2
+                2,
+                7
         ).execute());
 
         AirQualityResponse.Hourly air = (airResp != null && airResp.isSuccessful() && airResp.body() != null)
@@ -283,38 +285,45 @@ public class HirupRepository {
                 HourlyForecastEntity prev = existingByPk.get(pk);
 
                 Integer aIdx = airIndexByTime.get(isoTime);
+                Double rawAqi = getNullable(air != null ? air.usAqi : null, aIdx);
+                Double rawPm25 = getNullable(air != null ? air.pm25 : null, aIdx);
+                Double rawUv = getNullable(air != null ? air.uvIndex : null, aIdx);
                 int aqi;
                 double pm25;
                 double uv;
-                if (air != null && aIdx != null) {
-                    aqi = (int) Math.round(safeGet(air.usAqi, aIdx, prev != null ? prev.usAqi : 55.0));
-                    pm25 = safeGet(air.pm25, aIdx, prev != null ? prev.pm25 : 15.0);
-                    uv = safeGet(air.uvIndex, aIdx, prev != null ? prev.uvIndex : 0.0);
+                if (rawAqi != null && rawPm25 != null) {
+                    aqi = (int) Math.round(rawAqi);
+                    pm25 = rawPm25;
+                    uv = rawUv != null ? rawUv : (prev != null ? prev.uvIndex : 0.0);
                 } else if (prev != null) {
                     aqi = prev.usAqi;
                     pm25 = prev.pm25;
                     uv = prev.uvIndex;
                 } else {
-                    continue; // Do not fabricate air quality numbers when API failed and no cache exists
+                    continue; // Do not fabricate air quality numbers when API lacks data or failed
                 }
 
                 Integer wIdx = weatherIndexByTime.get(isoTime);
+                Double rawTemp = getNullable(weather != null ? weather.apparentTemperature : null, wIdx);
+                Double rawHum = getNullable(weather != null ? weather.relativeHumidity2m : null, wIdx);
+                Double rawPrecipProb = getNullable(weather != null ? weather.precipitationProbability : null, wIdx);
+                Double rawPrecipMm = getNullable(weather != null ? weather.precipitation : null, wIdx);
                 double apparentTemp;
                 int humidity;
                 int precipProb;
                 double precipMm;
-                if (weather != null && wIdx != null) {
-                    apparentTemp = safeGet(weather.apparentTemperature, wIdx, prev != null ? prev.apparentTemp : 28.0);
-                    humidity = (int) Math.round(safeGet(weather.relativeHumidity2m, wIdx, prev != null ? prev.humidity : 70.0));
-                    precipProb = (int) Math.round(safeGet(weather.precipitationProbability, wIdx, prev != null ? prev.precipProb : 10.0));
-                    precipMm = safeGet(weather.precipitation, wIdx, prev != null ? prev.precipMm : 0.0);
+                if (rawTemp != null && rawHum != null) {
+                    apparentTemp = rawTemp;
+                    humidity = (int) Math.round(rawHum);
+                    precipProb = (int) Math.round(rawPrecipProb != null ? rawPrecipProb : (prev != null ? prev.precipProb : 0.0));
+                    precipMm = rawPrecipMm != null ? rawPrecipMm : (prev != null ? prev.precipMm : 0.0);
                 } else if (prev != null) {
                     apparentTemp = prev.apparentTemp;
                     humidity = prev.humidity;
                     precipProb = prev.precipProb;
                     precipMm = prev.precipMm;
                 } else {
-                    continue; // Do not fabricate weather numbers when API failed and no cache exists
+                    continue; // Do not fabricate weather numbers when API lacks data or failed
                 }
 
                 if (todayStr.equals(datePart) && aqi > maxAqiToday) {
@@ -818,9 +827,9 @@ public class HirupRepository {
         return best;
     }
 
-    private double safeGet(@Nullable List<Double> list, int index, double fallback) {
-        if (list == null || index < 0 || index >= list.size()) return fallback;
-        Double v = list.get(index);
-        return v != null ? v : fallback;
+    @Nullable
+    private Double getNullable(@Nullable List<Double> list, @Nullable Integer index) {
+        if (list == null || index == null || index < 0 || index >= list.size()) return null;
+        return list.get(index);
     }
 }

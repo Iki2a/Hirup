@@ -1,6 +1,9 @@
 package com.hirup.app.viewmodel;
 
 import android.app.Application;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -33,8 +36,10 @@ import com.hirup.app.location.LocationHelper;
 import com.hirup.app.worker.WorkScheduler;
 
 import java.time.DayOfWeek;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
@@ -608,18 +613,22 @@ public class HirupViewModel extends AndroidViewModel {
             }
         }
 
-        // If offline and cached dates are from an earlier day, gracefully use earliest/second available cached dates
+        // If offline and cached dates are from an earlier day, gracefully use the most recent cached dates
         if (todayRaw.isEmpty() && !cachedForecastsForPrimary.isEmpty()) {
-            String firstCachedDate = cachedForecastsForPrimary.get(0).date;
-            String secondCachedDate = null;
+            List<String> distinctDates = new ArrayList<>();
+            for (HourlyForecastEntity f : cachedForecastsForPrimary) {
+                if (!distinctDates.contains(f.date)) {
+                    distinctDates.add(f.date);
+                }
+            }
+            int startIdx = Math.max(0, distinctDates.size() - 2);
+            String firstCachedDate = distinctDates.get(startIdx);
+            String secondCachedDate = (startIdx + 1 < distinctDates.size()) ? distinctDates.get(startIdx + 1) : null;
             for (HourlyForecastEntity f : cachedForecastsForPrimary) {
                 if (firstCachedDate.equals(f.date)) {
                     todayRaw.add(f);
-                } else {
-                    if (secondCachedDate == null) secondCachedDate = f.date;
-                    if (secondCachedDate.equals(f.date)) {
-                        tomorrowRaw.add(f);
-                    }
+                } else if (secondCachedDate != null && secondCachedDate.equals(f.date)) {
+                    tomorrowRaw.add(f);
                 }
             }
         }
@@ -654,6 +663,7 @@ public class HirupViewModel extends AndroidViewModel {
                 latestSessions,
                 todaySummary,
                 tomorrowSummary,
+                cachedForecastsForPrimary,
                 primary,
                 latestPrefs,
                 selectedHistoryPeriod
@@ -765,6 +775,7 @@ public class HirupViewModel extends AndroidViewModel {
             @NonNull List<WorkoutSessionEntity> allSessions,
             @Nullable DaySummary todaySummary,
             @Nullable DaySummary tomorrowSummary,
+            @NonNull List<HourlyForecastEntity> cachedForecasts,
             @Nullable SavedLocationEntity primary,
             @NonNull UserPreferencesEntity prefs,
             int periodIndex
@@ -822,7 +833,7 @@ public class HirupViewModel extends AndroidViewModel {
             streakSubtitle = "Catat sesi pertamamu lewat tombol + di bawah.";
         }
 
-        // Build Mon-Sun weekly bars
+        // Build Mon-Sun weekly bars from real cached/fetched data (no synthetic +/-4 fallback)
         Map<String, WorkoutSessionEntity> sessionByDate = new HashMap<>();
         for (WorkoutSessionEntity s : allSessions) {
             if (!sessionByDate.containsKey(s.date)) {
@@ -830,41 +841,19 @@ public class HirupViewModel extends AndroidViewModel {
             }
         }
 
-        String[] dayLabels = {"Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"};
-        int todayBest = (todaySummary != null && todaySummary.bestHour != null) ? todaySummary.bestHour.totalScore : 78;
-        int tomorrowBest = (tomorrowSummary != null && tomorrowSummary.bestHour != null) ? tomorrowSummary.bestHour.totalScore : 81;
+        List<DailyChartBar> weeklyBars = SportScoreCalculator.buildWeeklyBars(
+                today,
+                resolveFirstInstallDate(),
+                todaySummary,
+                tomorrowSummary,
+                cachedForecasts,
+                sessionByDate,
+                prefs
+        );
 
-        List<DailyChartBar> weeklyBars = new ArrayList<>();
-        for (int i = 0; i < 7; i++) {
-            LocalDate day = startOfWeek.plusDays(i);
-            String iso = day.format(DateTimeFormatter.ISO_LOCAL_DATE);
-            boolean isDayToday = day.equals(today);
-            boolean isFuture = day.isAfter(today);
-
-            WorkoutSessionEntity sess = sessionByDate.get(iso);
-            Integer sessScore = sess != null ? sess.sessionScore : null;
-
-            int barBestScore;
-            if (isDayToday) {
-                barBestScore = todayBest;
-            } else if (day.equals(today.plusDays(1))) {
-                barBestScore = tomorrowBest;
-            } else if (sess != null && sess.bestHourScore > 0) {
-                barBestScore = sess.bestHourScore;
-            } else {
-                // Use today's baseline adjusted slightly for non-cached days
-                barBestScore = Math.max(62, Math.min(86, todayBest + ((i % 3) - 1) * 4));
-            }
-
-            weeklyBars.add(new DailyChartBar(
-                    dayLabels[i],
-                    iso,
-                    barBestScore,
-                    sessScore,
-                    isDayToday,
-                    isFuture
-            ));
-        }
+        Integer todayBest = (todaySummary != null && todaySummary.bestHour != null)
+                ? todaySummary.bestHour.totalScore
+                : null;
 
         // Build habit insight
         int bestHourNum = (todaySummary != null && todaySummary.bestHour != null)
@@ -896,20 +885,34 @@ public class HirupViewModel extends AndroidViewModel {
             }
 
             String title = String.format(Locale.US, "Kamu sering %s jam %02d.00", actVerb, commonHour);
-            String body = String.format(
-                    Locale.US,
-                    "Rata-rata skornya %d. Hari ini, jam %02d.00 di %s mencapai skor %d.",
-                    commonAvg, bestHourNum, locName, todayBest
-            );
+            String body = todayBest != null
+                    ? String.format(
+                            Locale.US,
+                            "Rata-rata skornya %d. Hari ini, jam %02d.00 di %s mencapai skor %d.",
+                            commonAvg, bestHourNum, locName, todayBest
+                    )
+                    : String.format(
+                            Locale.US,
+                            "Rata-rata skornya %d. Muat data prakiraan di Beranda untuk melihat jam terbaik hari ini.",
+                            commonAvg
+                    );
             String cta = String.format(Locale.US, "Ingatkan jam %02d.00", bestHourNum);
             insight = new HabitInsight(title, body, bestHourNum, cta);
         } else {
-            String title = String.format(Locale.US, "Jam terbaik hari ini %02d.00", bestHourNum);
-            String body = String.format(
-                    Locale.US,
-                    "Skor mencapai %d di %s. Catat sesimu agar Hirup bisa menganalisis kebiasaan olahragamu.",
-                    todayBest, locName
-            );
+            String title = todayBest != null
+                    ? String.format(Locale.US, "Jam terbaik hari ini %02d.00", bestHourNum)
+                    : "Belum ada data prakiraan";
+            String body = todayBest != null
+                    ? String.format(
+                            Locale.US,
+                            "Skor mencapai %d di %s. Catat sesimu agar Hirup bisa menganalisis kebiasaan olahragamu.",
+                            todayBest, locName
+                    )
+                    : String.format(
+                            Locale.US,
+                            "Aktifkan lokasi atau muat ulang di Beranda untuk melihat skor terbaik di %s.",
+                            locName
+                    );
             String cta = String.format(Locale.US, "Ingatkan jam %02d.00", bestHourNum);
             insight = new HabitInsight(title, body, bestHourNum, cta);
         }
@@ -924,6 +927,24 @@ public class HirupViewModel extends AndroidViewModel {
                 insight,
                 filtered
         );
+    }
+
+    @NonNull
+    private LocalDate resolveFirstInstallDate() {
+        try {
+            Application app = getApplication();
+            PackageManager pm = app.getPackageManager();
+            PackageInfo info = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ? pm.getPackageInfo(app.getPackageName(), PackageManager.PackageInfoFlags.of(0))
+                    : pm.getPackageInfo(app.getPackageName(), 0);
+            if (info.firstInstallTime > 0L) {
+                return Instant.ofEpochMilli(info.firstInstallTime)
+                        .atZone(ZoneId.systemDefault())
+                        .toLocalDate();
+            }
+        } catch (Exception ignored) {
+        }
+        return LocalDate.now();
     }
 
     @Nullable

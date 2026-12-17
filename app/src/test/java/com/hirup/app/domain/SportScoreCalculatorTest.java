@@ -7,15 +7,22 @@ import static org.junit.Assert.assertTrue;
 
 import com.hirup.app.data.local.entity.HourlyForecastEntity;
 import com.hirup.app.data.local.entity.UserPreferencesEntity;
+import com.hirup.app.data.local.entity.WorkoutSessionEntity;
 import com.hirup.app.domain.model.ActivityType;
+import com.hirup.app.domain.model.DailyChartBar;
+import com.hirup.app.domain.model.DaySummary;
 import com.hirup.app.domain.model.ScoreLevel;
 import com.hirup.app.domain.model.ScoredHour;
 import com.hirup.app.domain.model.TimeSlotRecommendation;
 
 import org.junit.Test;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class SportScoreCalculatorTest {
 
@@ -150,6 +157,136 @@ public class SportScoreCalculatorTest {
                 "Tropical heat sub-score (" + tropical.heatSubScore + ") should be higher than default (" + normal.heatSubScore + ")",
                 tropical.heatSubScore > normal.heatSubScore
         );
+    }
+
+    @Test
+    public void weeklyBarsLeaveMissingDaysNullInsteadOfSynthesizingScores() {
+        LocalDate thursday = LocalDate.of(2026, 12, 17);
+        UserPreferencesEntity prefs = UserPreferencesEntity.createDefault();
+
+        HourlyForecastEntity thuHour = new HourlyForecastEntity(
+                "1_2026-12-17T06:00", 1L, "2026-12-17", 6,
+                25, 7.0, 1.0, 24.0, 65, 5, 0.0, 0L
+        );
+        ScoredHour thuScored = SportScoreCalculator.scoreHour(thuHour, prefs);
+        DaySummary todaySummary = new DaySummary(
+                "2026-12-17",
+                Collections.singletonList(thuScored),
+                thuScored,
+                thuScored,
+                thuScored,
+                Collections.emptyList()
+        );
+
+        List<DailyChartBar> bars = SportScoreCalculator.buildWeeklyBars(
+                thursday,
+                thursday,
+                todaySummary,
+                null,
+                Collections.singletonList(thuHour),
+                Collections.emptyMap(),
+                prefs
+        );
+
+        assertEquals(7, bars.size());
+        // Mon, Tue, Wed (no cached forecast and no session) must be null, not fabricated
+        assertNull(bars.get(0).bestScore);
+        assertNull(bars.get(1).bestScore);
+        assertNull(bars.get(2).bestScore);
+        // Thu (today) has real score
+        assertEquals(Integer.valueOf(thuScored.totalScore), bars.get(3).bestScore);
+        assertTrue(bars.get(3).isToday);
+        // Fri, Sat, Sun (no forecast) must also be null
+        assertNull(bars.get(4).bestScore);
+        assertNull(bars.get(5).bestScore);
+        assertNull(bars.get(6).bestScore);
+    }
+
+    @Test
+    public void weeklyBarsUseCachedPastAndForecastDaysAndSessionFallback() {
+        LocalDate thursday = LocalDate.of(2026, 12, 17);
+        UserPreferencesEntity prefs = UserPreferencesEntity.createDefault();
+
+        // Cached past day (Tue 2026-12-15) and cached forecast day (Sat 2026-12-19)
+        HourlyForecastEntity tueHour = new HourlyForecastEntity(
+                "1_2026-12-15T06:00", 1L, "2026-12-15", 6,
+                30, 8.0, 1.0, 24.0, 65, 5, 0.0, 0L
+        );
+        HourlyForecastEntity satHour = new HourlyForecastEntity(
+                "1_2026-12-19T06:00", 1L, "2026-12-19", 6,
+                95, 34.0, 2.0, 28.0, 75, 20, 0.0, 0L
+        );
+        List<HourlyForecastEntity> cached = new ArrayList<>();
+        cached.add(tueHour);
+        cached.add(satHour);
+
+        // Logged session on Mon (2026-12-14) with no hourly cache remaining
+        WorkoutSessionEntity monSession = new WorkoutSessionEntity(
+                "2026-12-14", 6, 0, 6, 45, 45,
+                "jogging", "Kebon Jeruk", 72, 84, 86
+        );
+        Map<String, WorkoutSessionEntity> sessionByDate = new HashMap<>();
+        sessionByDate.put("2026-12-14", monSession);
+
+        List<DailyChartBar> bars = SportScoreCalculator.buildWeeklyBars(
+                thursday,
+                LocalDate.of(2026, 12, 14),
+                null,
+                null,
+                cached,
+                sessionByDate,
+                prefs
+        );
+
+        assertEquals(Integer.valueOf(84), bars.get(0).bestScore);
+        assertEquals(Integer.valueOf(72), bars.get(0).sessionScore);
+        assertEquals(Integer.valueOf(SportScoreCalculator.scoreHour(tueHour, prefs).totalScore), bars.get(1).bestScore);
+        assertNull(bars.get(2).bestScore);
+        assertEquals(Integer.valueOf(SportScoreCalculator.scoreHour(satHour, prefs).totalScore), bars.get(5).bestScore);
+        assertTrue(bars.get(5).isForecast);
+    }
+
+    @Test
+    public void weeklyBarsHidePreInstallCachedDaysUnlessSessionLogged() {
+        LocalDate thursday = LocalDate.of(2026, 12, 17);
+        UserPreferencesEntity prefs = UserPreferencesEntity.createDefault();
+
+        // Cached past_days data from Tue & Wed, but app was installed on Thursday
+        HourlyForecastEntity tueHour = new HourlyForecastEntity(
+                "1_2026-12-15T06:00", 1L, "2026-12-15", 6,
+                30, 8.0, 1.0, 24.0, 65, 5, 0.0, 0L
+        );
+        HourlyForecastEntity wedHour = new HourlyForecastEntity(
+                "1_2026-12-16T06:00", 1L, "2026-12-16", 6,
+                35, 9.0, 1.0, 24.0, 65, 5, 0.0, 0L
+        );
+        List<HourlyForecastEntity> cached = new ArrayList<>();
+        cached.add(tueHour);
+        cached.add(wedHour);
+
+        // User explicitly logged a session on Wed, but NOT on Tue
+        WorkoutSessionEntity wedSession = new WorkoutSessionEntity(
+                "2026-12-16", 6, 0, 6, 45, 45,
+                "jogging", "Kebon Jeruk", 80, 90, 89
+        );
+        Map<String, WorkoutSessionEntity> sessionByDate = new HashMap<>();
+        sessionByDate.put("2026-12-16", wedSession);
+
+        List<DailyChartBar> bars = SportScoreCalculator.buildWeeklyBars(
+                thursday,
+                thursday, // installed today (Thursday)
+                null,
+                null,
+                cached,
+                sessionByDate,
+                prefs
+        );
+
+        // Tue has no logged session and is pre-install -> must remain null
+        assertNull(bars.get(1).bestScore);
+        // Wed has a logged session -> uses real cached score for Wed
+        assertEquals(Integer.valueOf(SportScoreCalculator.scoreHour(wedHour, prefs).totalScore), bars.get(2).bestScore);
+        assertEquals(Integer.valueOf(80), bars.get(2).sessionScore);
     }
 
     @Test

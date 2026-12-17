@@ -217,7 +217,7 @@ fun HistoryScreen(
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(276.dp),
+                            .height(286.dp),
                         cornerRadius = 28.dp,
                         contentPadding = PaddingValues(18.dp)
                     ) {
@@ -419,49 +419,72 @@ private fun HistoryStatCard(
 
 @Composable
 private fun WeeklyComparisonChart(bars: List<DailyChartBar>) {
-    val barMaxHeight = 112.dp
+    val barMaxHeight = 96.dp
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Bottom
     ) {
         bars.forEach { item ->
-            val bestFrac = (item.bestScore / 100f).coerceIn(0.25f, 1f)
+            val bestScore = item.bestScore
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f)
             ) {
+                Text(
+                    text = bestScore?.toString() ?: "–",
+                    style = HirupTextStyles.Caption,
+                    color = when {
+                        bestScore == null -> ColorInk3.copy(alpha = 0.6f)
+                        item.isToday -> ColorBrand
+                        else -> ColorInk2
+                    },
+                    maxLines = 1
+                )
+
                 Box(
                     modifier = Modifier
                         .height(barMaxHeight)
                         .width(26.dp),
                     contentAlignment = Alignment.BottomCenter
                 ) {
-                    val barHeight = barMaxHeight * bestFrac
-                    if (item.isForecast) {
-                        Canvas(
-                            modifier = Modifier
-                                .width(26.dp)
-                                .height(barHeight)
-                        ) {
-                            drawRoundRect(
-                                color = ColorAccent,
-                                cornerRadius = CornerRadius(13.dp.toPx(), 13.dp.toPx()),
-                                style = Stroke(
-                                    width = 1.4.dp.toPx(),
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
-                                )
-                            )
-                        }
-                    } else {
+                    if (bestScore == null) {
+                        // Neutral baseline stub when no actual/forecast data is available for that day
                         Box(
                             modifier = Modifier
                                 .width(26.dp)
-                                .height(barHeight)
+                                .height(8.dp)
                                 .clip(CircleShape)
-                                .background(if (item.isToday) ColorBrand else ColorBrandSoft75)
+                                .background(ColorInk3.copy(alpha = 0.16f))
                         )
+                    } else {
+                        val bestFrac = (bestScore / 100f).coerceIn(0.25f, 1f)
+                        val barHeight = barMaxHeight * bestFrac
+                        if (item.isForecast) {
+                            Canvas(
+                                modifier = Modifier
+                                    .width(26.dp)
+                                    .height(barHeight)
+                            ) {
+                                drawRoundRect(
+                                    color = ColorAccent,
+                                    cornerRadius = CornerRadius(13.dp.toPx(), 13.dp.toPx()),
+                                    style = Stroke(
+                                        width = 1.4.dp.toPx(),
+                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                                    )
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .width(26.dp)
+                                    .height(barHeight)
+                                    .clip(CircleShape)
+                                    .background(if (item.isToday) ColorBrand else ColorBrandSoft75)
+                            )
+                        }
                     }
 
                     // Session marker dot (Figma 16:999, 16:1004, 16:1007, 16:1010)

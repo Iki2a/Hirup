@@ -5,14 +5,23 @@ import androidx.annotation.Nullable;
 
 import com.hirup.app.data.local.entity.HourlyForecastEntity;
 import com.hirup.app.data.local.entity.UserPreferencesEntity;
+import com.hirup.app.data.local.entity.WorkoutSessionEntity;
 import com.hirup.app.domain.model.ActivityType;
+import com.hirup.app.domain.model.DailyChartBar;
+import com.hirup.app.domain.model.DaySummary;
 import com.hirup.app.domain.model.ScoreLevel;
 import com.hirup.app.domain.model.ScoredHour;
 import com.hirup.app.domain.model.TimeSlotRecommendation;
 
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Dynamic outdoor sport score engine (0-100) matching PRD section 5.
@@ -466,6 +475,76 @@ public final class SportScoreCalculator {
         if (uvIndex <= 5.4) return "Sedang, pakai sunscreen tipis";
         if (uvIndex <= 7.4) return "Tinggi, pakai topi & sunscreen";
         return "Sangat tinggi, hindari terik";
+    }
+
+    /**
+     * Builds Mon-Sun bars using real cached/fetched forecast scores and logged sessions,
+     * leaving {@code bestScore} null for pre-install days (when no session was logged) and
+     * days with no actual data instead of synthesizing values.
+     */
+    @NonNull
+    public static List<DailyChartBar> buildWeeklyBars(
+            @NonNull LocalDate today,
+            @Nullable LocalDate minHistoryDate,
+            @Nullable DaySummary todaySummary,
+            @Nullable DaySummary tomorrowSummary,
+            @NonNull List<HourlyForecastEntity> cachedForecasts,
+            @NonNull Map<String, WorkoutSessionEntity> sessionByDate,
+            @NonNull UserPreferencesEntity prefs
+    ) {
+        LocalDate startOfWeek = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        Map<String, List<HourlyForecastEntity>> cachedByDate = new HashMap<>();
+        for (HourlyForecastEntity f : cachedForecasts) {
+            cachedByDate.computeIfAbsent(f.date, k -> new ArrayList<>()).add(f);
+        }
+
+        String[] dayLabels = {"Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"};
+        List<DailyChartBar> weeklyBars = new ArrayList<>(7);
+        for (int i = 0; i < 7; i++) {
+            LocalDate day = startOfWeek.plusDays(i);
+            String iso = day.format(DateTimeFormatter.ISO_LOCAL_DATE);
+            boolean isDayToday = day.equals(today);
+            boolean isFuture = day.isAfter(today);
+
+            WorkoutSessionEntity sess = sessionByDate.get(iso);
+            Integer sessScore = sess != null ? sess.sessionScore : null;
+
+            Integer barBestScore;
+            if (isDayToday && todaySummary != null && todaySummary.bestHour != null) {
+                barBestScore = todaySummary.bestHour.totalScore;
+            } else if (day.equals(today.plusDays(1)) && tomorrowSummary != null && tomorrowSummary.bestHour != null) {
+                barBestScore = tomorrowSummary.bestHour.totalScore;
+            } else if (day.isBefore(today)) {
+                boolean allowCachedPast = sess != null || minHistoryDate == null || !day.isBefore(minHistoryDate);
+                barBestScore = allowCachedPast ? bestScoreForRawDay(cachedByDate.get(iso), prefs) : null;
+                if (barBestScore == null && sess != null && sess.bestHourScore > 0) {
+                    barBestScore = sess.bestHourScore;
+                }
+            } else {
+                barBestScore = bestScoreForRawDay(cachedByDate.get(iso), prefs);
+            }
+
+            weeklyBars.add(new DailyChartBar(
+                    dayLabels[i],
+                    iso,
+                    barBestScore,
+                    sessScore,
+                    isDayToday,
+                    isFuture
+            ));
+        }
+        return weeklyBars;
+    }
+
+    @Nullable
+    private static Integer bestScoreForRawDay(
+            @Nullable List<HourlyForecastEntity> raw,
+            @NonNull UserPreferencesEntity prefs
+    ) {
+        if (raw == null || raw.isEmpty()) return null;
+        List<ScoredHour> scored = scoreDayFiltered(raw, prefs);
+        ScoredHour best = findBestHour(scored);
+        return best != null ? best.totalScore : null;
     }
 
     public static final int MIN_ACTIVE_HOUR = 4;
