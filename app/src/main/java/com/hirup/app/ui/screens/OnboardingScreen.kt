@@ -37,8 +37,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -57,11 +55,14 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.hirup.app.R
 import com.hirup.app.domain.model.ActivityType
+import com.hirup.app.ui.components.ActiveHoursSelector
+import com.hirup.app.ui.components.ActiveHoursState
 import com.hirup.app.ui.components.GlassCard
 import com.hirup.app.ui.components.GlassIconButton
 import com.hirup.app.ui.components.HirupBackground
 import com.hirup.app.ui.components.HirupPrimaryButton
 import com.hirup.app.ui.components.HirupToggle
+import com.hirup.app.ui.components.rememberActiveHoursState
 import com.hirup.app.ui.theme.ColorBrand
 import com.hirup.app.ui.theme.ColorBrandEnd
 import com.hirup.app.ui.theme.ColorBrandSoft
@@ -76,8 +77,6 @@ import com.hirup.app.ui.theme.GlassWhite95
 import com.hirup.app.ui.theme.GlassWhitePure
 import com.hirup.app.ui.theme.HirupTextStyles
 import com.hirup.app.ui.theme.ShadowBlue
-import java.util.Locale
-import kotlin.math.roundToInt
 
 private const val TOTAL_STEPS = 3
 
@@ -96,19 +95,20 @@ fun OnboardingScreen(
     var name by remember { mutableStateOf("") }
     var selectedActivity by remember { mutableStateOf(ActivityType.JOGGING.code) }
     var sensitiveMode by remember { mutableStateOf(false) }
-    var hourRange by remember { mutableStateOf(5f..21f) }
+    val activeHoursState = rememberActiveHoursState(initialStart = 5, initialEnd = 21)
 
     BackHandler(enabled = step > 0) {
         step -= 1
     }
 
     val finishOnboarding = {
+        val (startH, endH) = activeHoursState.commitInputs()
         onComplete(
             name.trim().ifBlank { "Raka Pratama" },
             selectedActivity,
             sensitiveMode,
-            hourRange.start.roundToInt(),
-            hourRange.endInclusive.roundToInt()
+            startH,
+            endH
         )
     }
 
@@ -186,8 +186,7 @@ fun OnboardingScreen(
                         else -> StepSensitivityPage(
                             sensitiveMode = sensitiveMode,
                             onToggleSensitive = { sensitiveMode = it },
-                            hourRange = hourRange,
-                            onHourRangeChange = { hourRange = it }
+                            activeHoursState = activeHoursState
                         )
                     }
                 }
@@ -471,11 +470,8 @@ private fun ActivityOptionCard(
 private fun StepSensitivityPage(
     sensitiveMode: Boolean,
     onToggleSensitive: (Boolean) -> Unit,
-    hourRange: ClosedFloatingPointRange<Float>,
-    onHourRangeChange: (ClosedFloatingPointRange<Float>) -> Unit
+    activeHoursState: ActiveHoursState
 ) {
-    val startH = hourRange.start.roundToInt()
-    val endH = hourRange.endInclusive.roundToInt()
 
     Column(
         modifier = Modifier
@@ -593,27 +589,7 @@ private fun StepSensitivityPage(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            Text(
-                text = String.format(Locale.US, "%02d.00 – %02d.00", startH, endH),
-                style = HirupTextStyles.DisplayL,
-                color = ColorBrand
-            )
-
-            RangeSlider(
-                value = hourRange,
-                onValueChange = {
-                    if (it.endInclusive - it.start >= 2f) {
-                        onHourRangeChange(it)
-                    }
-                },
-                valueRange = 4f..22f,
-                steps = 17,
-                colors = SliderDefaults.colors(
-                    thumbColor = ColorBrand,
-                    activeTrackColor = ColorBrand,
-                    inactiveTrackColor = ColorBrandSoft.copy(alpha = 0.55f)
-                )
-            )
+            ActiveHoursSelector(state = activeHoursState)
         }
     }
 }

@@ -468,6 +468,30 @@ public final class SportScoreCalculator {
         return "Sangat tinggi, hindari terik";
     }
 
+    public static final int MIN_ACTIVE_HOUR = 4;
+    public static final int MAX_ACTIVE_HOUR = 22;
+
+    /**
+     * Clamps daily active hours to {@code [4..21]} start and {@code [5..22]} end with at least a 1-hour span.
+     * When {@code prioritizeEnd} is true and {@code end <= start}, start is pulled earlier to preserve end;
+     * otherwise end is pushed later to preserve start.
+     */
+    @NonNull
+    public static int[] clampActiveHours(int startHour, int endHour, boolean prioritizeEnd) {
+        int s = Math.max(MIN_ACTIVE_HOUR, Math.min(MAX_ACTIVE_HOUR - 1, startHour));
+        int e = Math.max(MIN_ACTIVE_HOUR + 1, Math.min(MAX_ACTIVE_HOUR, endHour));
+        if (e - s < 1) {
+            if (prioritizeEnd) {
+                s = Math.max(MIN_ACTIVE_HOUR, e - 1);
+                e = Math.max(s + 1, e);
+            } else {
+                e = Math.min(MAX_ACTIVE_HOUR, s + 1);
+                s = Math.min(s, e - 1);
+            }
+        }
+        return new int[]{s, e};
+    }
+
     private static int clamp(long val) {
         return (int) Math.max(0, Math.min(100, val));
     }

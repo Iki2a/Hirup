@@ -246,13 +246,14 @@ public class HirupViewModel extends AndroidViewModel {
             int activeStartHour,
             int activeEndHour
     ) {
+        int[] bounds = SportScoreCalculator.clampActiveHours(activeStartHour, activeEndHour, false);
         String cleanName = userName.trim().isEmpty() ? "Raka Pratama" : userName.trim();
         UserPreferencesEntity updated = latestPrefs.copy();
         updated.userName = cleanName;
         updated.primaryActivity = primaryActivity;
         updated.sensitiveMode = sensitiveMode;
-        updated.activeStartHour = activeStartHour;
-        updated.activeEndHour = activeEndHour;
+        updated.activeStartHour = bounds[0];
+        updated.activeEndHour = bounds[1];
         updated.onboardingCompleted = true;
 
         HirupDatabase.DATABASE_EXECUTOR.execute(() -> {
@@ -285,11 +286,10 @@ public class HirupViewModel extends AndroidViewModel {
     }
 
     public void updateActiveHours(int startHour, int endHour) {
-        int s = Math.max(0, Math.min(22, startHour));
-        int e = Math.max(s + 1, Math.min(23, endHour));
+        int[] bounds = SportScoreCalculator.clampActiveHours(startHour, endHour, false);
         UserPreferencesEntity updated = latestPrefs.copy();
-        updated.activeStartHour = s;
-        updated.activeEndHour = e;
+        updated.activeStartHour = bounds[0];
+        updated.activeEndHour = bounds[1];
         savePrefsAsync(updated);
     }
 

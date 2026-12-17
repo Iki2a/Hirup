@@ -32,8 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -59,9 +57,11 @@ import com.hirup.app.data.local.entity.WorkoutSessionEntity
 import com.hirup.app.data.remote.dto.GeocodingResponse
 import com.hirup.app.domain.model.ActiveReminder
 import com.hirup.app.domain.model.ActivityType
+import com.hirup.app.ui.components.ActiveHoursSelector
 import com.hirup.app.ui.components.HirupChip
 import com.hirup.app.ui.components.HirupPrimaryButton
 import com.hirup.app.ui.components.IndonesianFormat
+import com.hirup.app.ui.components.rememberActiveHoursState
 import com.hirup.app.ui.theme.BgTop
 import com.hirup.app.ui.theme.ColorBrand
 import com.hirup.app.ui.theme.ColorBrandSoft
@@ -85,7 +85,6 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /**
  * Shared draggable bottom sheet with a uniform height across all modals in Hirup.
@@ -712,18 +711,20 @@ fun ActiveHoursDialog(
     onSave: (Int, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var range by remember { mutableStateOf(initialStart.toFloat()..initialEnd.toFloat()) }
+    val activeHoursState = rememberActiveHoursState(initialStart = initialStart, initialEnd = initialEnd)
 
     HirupBottomSheet(
         title = "Atur jam aktif",
         subtitle = "Hirup hanya merekomendasikan jam di rentang ini",
+        fitContent = true,
         onDismiss = onDismiss,
         footer = { dismissWithAction ->
             HirupPrimaryButton(
                 label = "Simpan jam aktif",
                 onClick = {
+                    val (s, e) = activeHoursState.commitInputs()
                     dismissWithAction {
-                        onSave(range.start.roundToInt(), range.endInclusive.roundToInt())
+                        onSave(s, e)
                     }
                 }
             )
@@ -732,55 +733,32 @@ fun ActiveHoursDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(BgTop.copy(alpha = 0.65f))
-                .border(1.dp, ColorBrandSoft60, RoundedCornerShape(24.dp))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "Rentang aktif harian",
-                style = HirupTextStyles.LabelS,
-                color = ColorInk2
-            )
-            Text(
-                text = String.format(
-                    Locale.US,
-                    "%02d.00 – %02d.00",
-                    range.start.roundToInt(),
-                    range.endInclusive.roundToInt()
-                ),
-                style = HirupTextStyles.DisplayL,
-                color = ColorBrand
-            )
-            RangeSlider(
-                value = range,
-                onValueChange = {
-                    if (it.endInclusive - it.start >= 2f) range = it
-                },
-                valueRange = 4f..22f,
-                steps = 17,
-                colors = SliderDefaults.colors(
-                    thumbColor = ColorBrand,
-                    activeTrackColor = ColorBrand,
-                    inactiveTrackColor = ColorBrandSoft60
-                )
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(BgTop.copy(alpha = 0.65f))
+                    .border(1.dp, ColorBrandSoft60, RoundedCornerShape(24.dp))
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("04.00", style = HirupTextStyles.Caption, color = ColorInk3)
-                Text("13.00", style = HirupTextStyles.Caption, color = ColorInk3)
-                Text("22.00", style = HirupTextStyles.Caption, color = ColorInk3)
+                Text(
+                    text = "Rentang aktif harian",
+                    style = HirupTextStyles.LabelS,
+                    color = ColorInk2
+                )
+                ActiveHoursSelector(state = activeHoursState)
             }
-        }
 
-        Text(
-            text = "Geser kedua titik untuk memilih waktu paling pagi dan paling malam kamu biasa berolahraga.",
-            style = HirupTextStyles.BodyS,
-            color = ColorInk3
-        )
+            Text(
+                text = "Geser slider atau ketik langsung angka jam mulai dan selesai (minimal 1 jam).",
+                style = HirupTextStyles.BodyS,
+                color = ColorInk3
+            )
+        }
     }
 }
 

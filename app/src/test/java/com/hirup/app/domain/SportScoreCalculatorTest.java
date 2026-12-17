@@ -151,4 +151,31 @@ public class SportScoreCalculatorTest {
                 tropical.heatSubScore > normal.heatSubScore
         );
     }
+
+    @Test
+    public void clampActiveHoursEnforcesOneHourMinimumAndBounds() {
+        // Allows exact 1-hour window
+        int[] oneHour = SportScoreCalculator.clampActiveHours(6, 7, false);
+        assertEquals(6, oneHour[0]);
+        assertEquals(7, oneHour[1]);
+
+        // Equal hours push end forward when start is prioritized
+        int[] equalStartPriority = SportScoreCalculator.clampActiveHours(10, 10, false);
+        assertEquals(10, equalStartPriority[0]);
+        assertEquals(11, equalStartPriority[1]);
+
+        // Inverted range pulls start earlier when end is prioritized
+        int[] endPriority = SportScoreCalculator.clampActiveHours(18, 17, true);
+        assertEquals(16, endPriority[0]);
+        assertEquals(17, endPriority[1]);
+
+        // Out-of-bounds values clamp into [4..21] start and [5..22] end
+        int[] clampedHigh = SportScoreCalculator.clampActiveHours(25, 25, false);
+        assertEquals(21, clampedHigh[0]);
+        assertEquals(22, clampedHigh[1]);
+
+        int[] clampedLow = SportScoreCalculator.clampActiveHours(1, 2, true);
+        assertEquals(4, clampedLow[0]);
+        assertEquals(5, clampedLow[1]);
+    }
 }

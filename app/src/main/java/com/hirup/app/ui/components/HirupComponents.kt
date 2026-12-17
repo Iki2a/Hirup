@@ -45,10 +45,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,6 +67,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -74,12 +84,15 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -96,6 +109,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.hirup.app.R
+import com.hirup.app.domain.SportScoreCalculator
 import com.hirup.app.domain.model.ScoreLevel
 import com.hirup.app.ui.theme.BgBottom
 import com.hirup.app.ui.theme.BgTop
@@ -103,12 +117,14 @@ import com.hirup.app.ui.theme.ColorBrand
 import com.hirup.app.ui.theme.ColorBrandEnd
 import com.hirup.app.ui.theme.ColorBrandSoft
 import com.hirup.app.ui.theme.ColorBrandSoft16
+import com.hirup.app.ui.theme.ColorBrandSoft60
 import com.hirup.app.ui.theme.ColorInk
 import com.hirup.app.ui.theme.ColorInk2
 import com.hirup.app.ui.theme.ColorInk3
 import com.hirup.app.ui.theme.ColorOnBrand
 import com.hirup.app.ui.theme.GlassBorder
 import com.hirup.app.ui.theme.GlassSurface
+import com.hirup.app.ui.theme.GlassWhite95
 import com.hirup.app.ui.theme.GlassWhitePure
 import com.hirup.app.ui.theme.GlowCyanLeft
 import com.hirup.app.ui.theme.GlowCyanTop
@@ -923,6 +939,253 @@ fun semanticInkForScore(score: Int): Color = when (ScoreLevel.fromScore(score)) 
     ScoreLevel.GREAT -> ScoreGreatInk
     ScoreLevel.GOOD -> ScoreGoodInk
     ScoreLevel.FAIR -> ScoreFairInk
+}
+
+@Stable
+class ActiveHoursState(initialStart: Int, initialEnd: Int) {
+    private val initialBounds = SportScoreCalculator.clampActiveHours(initialStart, initialEnd, false)
+
+    var startHour by mutableIntStateOf(initialBounds[0])
+        private set
+    var endHour by mutableIntStateOf(initialBounds[1])
+        private set
+    var startText by mutableStateOf(formatHourTwoDigits(initialBounds[0]))
+        private set
+    var endText by mutableStateOf(formatHourTwoDigits(initialBounds[1]))
+        private set
+    private var lastEditedEnd = false
+
+    val hasInputConflict: Boolean
+        get() {
+            val s = startText.toIntOrNull()
+            val e = endText.toIntOrNull()
+            val minStart = SportScoreCalculator.MIN_ACTIVE_HOUR
+            val maxEnd = SportScoreCalculator.MAX_ACTIVE_HOUR
+            return (s != null && s !in minStart..(maxEnd - 1)) ||
+                    (e != null && e !in (minStart + 1)..maxEnd) ||
+                    (s != null && e != null && e - s < 1)
+        }
+
+    fun onSliderChange(range: ClosedFloatingPointRange<Float>) {
+        val minStart = SportScoreCalculator.MIN_ACTIVE_HOUR
+        val maxEnd = SportScoreCalculator.MAX_ACTIVE_HOUR
+        val s = range.start.roundToInt().coerceIn(minStart, maxEnd - 1)
+        val e = range.endInclusive.roundToInt().coerceIn(minStart + 1, maxEnd)
+        if (e - s >= 1) {
+            startHour = s
+            endHour = e
+            startText = formatHourTwoDigits(s)
+            endText = formatHourTwoDigits(e)
+        }
+    }
+
+    fun onStartTextChange(raw: String) {
+        val minStart = SportScoreCalculator.MIN_ACTIVE_HOUR
+        val maxEnd = SportScoreCalculator.MAX_ACTIVE_HOUR
+        val digits = raw.filter { it.isDigit() }.take(2)
+        startText = digits
+        lastEditedEnd = false
+        val parsed = digits.toIntOrNull() ?: return
+        val targetEnd = endText.toIntOrNull()?.takeIf { it in (minStart + 1)..maxEnd } ?: endHour
+        if (parsed in minStart..(maxEnd - 1) && targetEnd - parsed >= 1) {
+            startHour = parsed
+            endHour = targetEnd
+        }
+    }
+
+    fun onEndTextChange(raw: String) {
+        val minStart = SportScoreCalculator.MIN_ACTIVE_HOUR
+        val maxEnd = SportScoreCalculator.MAX_ACTIVE_HOUR
+        val digits = raw.filter { it.isDigit() }.take(2)
+        endText = digits
+        lastEditedEnd = true
+        val parsed = digits.toIntOrNull() ?: return
+        val targetStart = startText.toIntOrNull()?.takeIf { it in minStart..(maxEnd - 1) } ?: startHour
+        if (parsed in (minStart + 1)..maxEnd && parsed - targetStart >= 1) {
+            startHour = targetStart
+            endHour = parsed
+        }
+    }
+
+    fun commitInputs(): Pair<Int, Int> {
+        val rawStart = startText.toIntOrNull() ?: startHour
+        val rawEnd = endText.toIntOrNull() ?: endHour
+        val bounds = SportScoreCalculator.clampActiveHours(rawStart, rawEnd, lastEditedEnd)
+        startHour = bounds[0]
+        endHour = bounds[1]
+        startText = formatHourTwoDigits(bounds[0])
+        endText = formatHourTwoDigits(bounds[1])
+        return bounds[0] to bounds[1]
+    }
+
+    private fun formatHourTwoDigits(hour: Int): String = String.format(Locale.US, "%02d", hour)
+}
+
+@Composable
+fun rememberActiveHoursState(initialStart: Int, initialEnd: Int): ActiveHoursState {
+    return remember(initialStart, initialEnd) { ActiveHoursState(initialStart, initialEnd) }
+}
+
+/**
+ * Shared daily active hours picker supporting both a 1-hour-minimum RangeSlider (04.00-22.00)
+ * and synchronized numeric hour inputs.
+ */
+@Composable
+fun ActiveHoursSelector(
+    state: ActiveHoursState,
+    modifier: Modifier = Modifier
+) {
+    val focusManager = LocalFocusManager.current
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = String.format(Locale.US, "%02d.00 – %02d.00", state.startHour, state.endHour),
+                style = HirupTextStyles.DisplayL,
+                color = ColorBrand
+            )
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(ColorBrandSoft.copy(alpha = 0.45f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "${state.endHour - state.startHour} jam",
+                    style = HirupTextStyles.LabelS,
+                    color = ColorBrand
+                )
+            }
+        }
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+            RangeSlider(
+                value = state.startHour.toFloat()..state.endHour.toFloat(),
+                onValueChange = state::onSliderChange,
+                valueRange = 4f..22f,
+                steps = 17,
+                colors = SliderDefaults.colors(
+                    thumbColor = ColorBrand,
+                    activeTrackColor = ColorBrand,
+                    inactiveTrackColor = ColorBrandSoft60
+                )
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("04.00", style = HirupTextStyles.Caption, color = ColorInk3)
+                Text("13.00", style = HirupTextStyles.Caption, color = ColorInk3)
+                Text("22.00", style = HirupTextStyles.Caption, color = ColorInk3)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            HourNumberField(
+                label = "Jam mulai",
+                value = state.startText,
+                onValueChange = state::onStartTextChange,
+                imeAction = ImeAction.Next,
+                onImeAction = {
+                    state.commitInputs()
+                    focusManager.moveFocus(FocusDirection.Next)
+                },
+                onFocusLost = { state.commitInputs() },
+                modifier = Modifier.weight(1f)
+            )
+            HourNumberField(
+                label = "Jam selesai",
+                value = state.endText,
+                onValueChange = state::onEndTextChange,
+                imeAction = ImeAction.Done,
+                onImeAction = {
+                    state.commitInputs()
+                    focusManager.clearFocus()
+                },
+                onFocusLost = { state.commitInputs() },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (state.hasInputConflict) {
+            Text(
+                text = "Rentang minimal 1 jam (mulai 04–21, selesai 05–22). Otomatis disesuaikan saat disimpan.",
+                style = HirupTextStyles.Caption,
+                color = ScoreFairInk
+            )
+        }
+    }
+}
+
+@Composable
+private fun HourNumberField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    imeAction: ImeAction,
+    onImeAction: () -> Unit,
+    onFocusLost: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var wasFocused by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = label,
+            style = HirupTextStyles.Caption,
+            color = ColorInk2
+        )
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            placeholder = {
+                Text("00", style = HirupTextStyles.TitleM, color = ColorInk3)
+            },
+            suffix = {
+                Text(".00", style = HirupTextStyles.BodyMStrong, color = ColorInk3)
+            },
+            textStyle = HirupTextStyles.TitleM.copy(color = ColorInk),
+            shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Number,
+                imeAction = imeAction
+            ),
+            keyboardActions = KeyboardActions(
+                onNext = { onImeAction() },
+                onDone = { onImeAction() }
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = GlassWhitePure,
+                unfocusedContainerColor = GlassWhite95,
+                focusedBorderColor = ColorBrand,
+                unfocusedBorderColor = GlassBorder
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focusState ->
+                    if (focusState.isFocused) {
+                        wasFocused = true
+                    } else if (wasFocused) {
+                        wasFocused = false
+                        onFocusLost()
+                    }
+                }
+        )
+    }
 }
 
 data class HirupDropdownOption<T>(
