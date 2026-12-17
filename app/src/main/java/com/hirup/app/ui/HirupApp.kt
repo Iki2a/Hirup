@@ -8,16 +8,15 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import com.hirup.app.location.LocationHelper
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Snackbar
@@ -26,18 +25,18 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.livedata.observeAsState
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalTime
 import com.hirup.app.data.local.entity.WorkoutSessionEntity
 import com.hirup.app.domain.model.HirupUiState
@@ -139,15 +138,15 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
         }
     }
 
-    var activeTab by rememberSaveable { mutableStateOf(HirupTab.HOME) }
-    val mountedTabs = remember { mutableStateListOf(HirupTab.HOME) }
+    val tabs = HirupTab.entries
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
+    val coroutineScope = rememberCoroutineScope()
+    var beyondViewportPageCount by remember { mutableIntStateOf(1) }
 
-    // Warm up remaining tabs quietly after Home renders so every tab switch is 0ms instant
+    // Warm up remaining tabs quietly after Home renders so every tab switch & scroll state stays instant
     LaunchedEffect(Unit) {
-        for (tab in listOf(HirupTab.HOURLY, HirupTab.HISTORY, HirupTab.PROFILE)) {
-            delay(150)
-            if (tab !in mountedTabs) mountedTabs.add(tab)
-        }
+        delay(300)
+        beyondViewportPageCount = (tabs.size - 1).coerceAtLeast(1)
     }
 
     // Keep real-time "Skor sekarang" fresh if the clock crosses into a new hour while app stays open
@@ -163,8 +162,10 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
         }
     }
 
-    BackHandler(enabled = activeTab != HirupTab.HOME) {
-        activeTab = HirupTab.HOME
+    BackHandler(enabled = pagerState.currentPage != 0) {
+        coroutineScope.launch {
+            pagerState.animateScrollToPage(0)
+        }
     }
 
     var showLocationPicker by remember { mutableStateOf(false) }
@@ -178,8 +179,9 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
     var showAllSessions by remember { mutableStateOf(false) }
 
     val navigateToTab: (HirupTab) -> Unit = { tab ->
-        if (tab !in mountedTabs) mountedTabs.add(tab)
-        activeTab = tab
+        coroutineScope.launch {
+            pagerState.animateScrollToPage(tab.ordinal)
+        }
     }
 
     val handleEnableLocation: () -> Unit = {
@@ -195,116 +197,105 @@ fun HirupApp(viewModel: HirupViewModel = viewModel()) {
 
     HirupBackground {
         Box(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                mountedTabs.forEach { tab ->
-                    key(tab.route) {
-                        val isActive = tab == activeTab
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .zIndex(if (isActive) 1f else 0f)
-                                .graphicsLayer {
-                                    alpha = if (isActive) 1f else 0f
-                                    translationX = if (isActive) 0f else 100_000f
-                                }
-                                .then(if (!isActive) Modifier.clearAndSetSemantics {} else Modifier)
-                        ) {
-                            when (tab) {
-                                HirupTab.HOME -> HomeScreen(
-                                    state = uiState,
-                                    onOpenLocationPicker = { showLocationPicker = true },
-                                    onRequestLocation = handleEnableLocation,
-                                    onOpenAddLocation = {
-                                        viewModel.clearLocationSearch()
-                                        showAddLocation = true
-                                    },
-                                    onOpenNotifications = { showNotifications = true },
-                                    onOpenProfile = { navigateToTab(HirupTab.PROFILE) },
-                                    onOpenHourly = { dayTab, hour ->
-                                        viewModel.selectHourlyDayTab(dayTab)
-                                        if (hour != null) viewModel.selectHourlyHour(hour)
-                                        navigateToTab(HirupTab.HOURLY)
-                                    },
-                                    onOpenHistory = {
-                                        viewModel.selectHistoryPeriod(0)
-                                        navigateToTab(HirupTab.HISTORY)
-                                    },
-                                    onSelectTimeChip = { viewModel.selectHomeTimeChip(it) },
-                                    onScheduleReminder = { hour, score ->
-                                        viewModel.scheduleBestHourReminder(hour, score)
-                                    },
-                                    onRefresh = { viewModel.refreshForecast() }
-                                )
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = beyondViewportPageCount,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                when (tabs[page]) {
+                    HirupTab.HOME -> HomeScreen(
+                        state = uiState,
+                        onOpenLocationPicker = { showLocationPicker = true },
+                        onRequestLocation = handleEnableLocation,
+                        onOpenAddLocation = {
+                            viewModel.clearLocationSearch()
+                            showAddLocation = true
+                        },
+                        onOpenNotifications = { showNotifications = true },
+                        onOpenProfile = { navigateToTab(HirupTab.PROFILE) },
+                        onOpenHourly = { dayTab, hour ->
+                            viewModel.selectHourlyDayTab(dayTab)
+                            if (hour != null) viewModel.selectHourlyHour(hour)
+                            navigateToTab(HirupTab.HOURLY)
+                        },
+                        onOpenHistory = {
+                            viewModel.selectHistoryPeriod(0)
+                            navigateToTab(HirupTab.HISTORY)
+                        },
+                        onSelectTimeChip = { viewModel.selectHomeTimeChip(it) },
+                        onScheduleReminder = { hour, score ->
+                            viewModel.scheduleBestHourReminder(hour, score)
+                        },
+                        onRefresh = { viewModel.refreshForecast() }
+                    )
 
-                                HirupTab.HOURLY -> HourlyScreen(
-                                    state = uiState,
-                                    onOpenLocationPicker = { showLocationPicker = true },
-                                    onRequestLocation = handleEnableLocation,
-                                    onOpenAddLocation = {
-                                        viewModel.clearLocationSearch()
-                                        showAddLocation = true
-                                    },
-                                    onOpenScoreInfo = { showScoreInfo = true },
-                                    onSelectDayTab = { viewModel.selectHourlyDayTab(it) },
-                                    onSelectHour = { viewModel.selectHourlyHour(it) },
-                                    onSelectInterval = { viewModel.selectHourlyInterval(it) },
-                                    onScheduleReminder = { hour, score ->
-                                        viewModel.scheduleBestHourReminder(hour, score)
-                                    },
-                                    onRefresh = { viewModel.refreshForecast() }
-                                )
+                    HirupTab.HOURLY -> HourlyScreen(
+                        state = uiState,
+                        onOpenLocationPicker = { showLocationPicker = true },
+                        onRequestLocation = handleEnableLocation,
+                        onOpenAddLocation = {
+                            viewModel.clearLocationSearch()
+                            showAddLocation = true
+                        },
+                        onOpenScoreInfo = { showScoreInfo = true },
+                        onSelectDayTab = { viewModel.selectHourlyDayTab(it) },
+                        onSelectHour = { viewModel.selectHourlyHour(it) },
+                        onSelectInterval = { viewModel.selectHourlyInterval(it) },
+                        onScheduleReminder = { hour, score ->
+                            viewModel.scheduleBestHourReminder(hour, score)
+                        },
+                        onRefresh = { viewModel.refreshForecast() }
+                    )
 
-                                HirupTab.HISTORY -> HistoryScreen(
-                                    state = uiState,
-                                    onSelectPeriod = { viewModel.selectHistoryPeriod(it) },
-                                    onOpenLogSession = {
-                                        editingSession = null
-                                        showLogSession = true
-                                    },
-                                    onEditSession = { session ->
-                                        editingSession = session
-                                        showLogSession = true
-                                    },
-                                    onOpenAllSessions = { showAllSessions = true },
-                                    onScheduleReminder = { hour, score ->
-                                        viewModel.scheduleBestHourReminder(hour, score)
-                                    },
-                                    onDeleteSession = { viewModel.deleteWorkoutSession(it) }
-                                )
+                    HirupTab.HISTORY -> HistoryScreen(
+                        state = uiState,
+                        onSelectPeriod = { viewModel.selectHistoryPeriod(it) },
+                        onOpenLogSession = {
+                            editingSession = null
+                            showLogSession = true
+                        },
+                        onEditSession = { session ->
+                            editingSession = session
+                            showLogSession = true
+                        },
+                        onOpenAllSessions = { showAllSessions = true },
+                        onScheduleReminder = { hour, score ->
+                            viewModel.scheduleBestHourReminder(hour, score)
+                        },
+                        onDeleteSession = { viewModel.deleteWorkoutSession(it) }
+                    )
 
-                                HirupTab.PROFILE -> ProfileScreen(
-                                    state = uiState,
-                                    onOpenNotifications = { showNotifications = true },
-                                    onEditName = { showEditName = true },
-                                    onSelectActivity = { viewModel.updatePrimaryActivity(it) },
-                                    onToggleSensitiveMode = { viewModel.updateSensitiveMode(it) },
-                                    onToggleTropicalClimateMode = { viewModel.updateTropicalClimateMode(it) },
-                                    onEditActiveHours = { showActiveHours = true },
-                                    onToggleDaylightOnly = { viewModel.updateDaylightOnly(it) },
-                                    onToggleMorningSummary = { viewModel.updateMorningSummary(it) },
-                                    onToggleBadAirAlert = { viewModel.updateBadAirAlert(it) },
-                                    onCancelReminder = { viewModel.cancelActiveReminder() },
-                                    onSelectPrimaryLocation = { loc ->
-                                        if (!loc.isPrimary) {
-                                            viewModel.selectPrimaryLocation(loc.id)
-                                        } else {
-                                            showLocationPicker = true
-                                        }
-                                    },
-                                    onOpenAddLocation = {
-                                        viewModel.clearLocationSearch()
-                                        showAddLocation = true
-                                    }
-                                )
+                    HirupTab.PROFILE -> ProfileScreen(
+                        state = uiState,
+                        onOpenNotifications = { showNotifications = true },
+                        onEditName = { showEditName = true },
+                        onSelectActivity = { viewModel.updatePrimaryActivity(it) },
+                        onToggleSensitiveMode = { viewModel.updateSensitiveMode(it) },
+                        onToggleTropicalClimateMode = { viewModel.updateTropicalClimateMode(it) },
+                        onEditActiveHours = { showActiveHours = true },
+                        onToggleDaylightOnly = { viewModel.updateDaylightOnly(it) },
+                        onToggleMorningSummary = { viewModel.updateMorningSummary(it) },
+                        onToggleBadAirAlert = { viewModel.updateBadAirAlert(it) },
+                        onCancelReminder = { viewModel.cancelActiveReminder() },
+                        onSelectPrimaryLocation = { loc ->
+                            if (!loc.isPrimary) {
+                                viewModel.selectPrimaryLocation(loc.id)
+                            } else {
+                                showLocationPicker = true
                             }
+                        },
+                        onOpenAddLocation = {
+                            viewModel.clearLocationSearch()
+                            showAddLocation = true
                         }
-                    }
+                    )
                 }
             }
 
             // Floating Pill Bottom Navigation (Figma 12:667)
             FloatingNav(
-                activeTab = activeTab,
+                activeTab = tabs[pagerState.currentPage],
+                pagePosition = pagerState.currentPage + pagerState.currentPageOffsetFraction,
                 onSelectTab = navigateToTab,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

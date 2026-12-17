@@ -19,8 +19,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,8 +69,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -88,6 +93,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.hirup.app.R
 import com.hirup.app.domain.model.ScoreLevel
@@ -506,7 +512,12 @@ fun PillAction(
             )
         }
 
-        // Track interaction layer: tap nudges the thumb as a slide hint; horizontal drag slides to confirm
+        val resetSpring = spring<Float>(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        )
+
+        // Track interaction layer: tap nudges the thumb as a slide hint; horizontal drag on thumb slides to confirm
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -521,85 +532,55 @@ fun PillAction(
                                         stiffness = Spring.StiffnessMedium
                                     )
                                 )
-                                offsetX.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
-                                )
+                                offsetX.animateTo(targetValue = 0f, animationSpec = resetSpring)
                             }
                         }
                     }
                 }
                 .pointerInput(maxDragPx) {
-                    var draggingThumb = false
-                    detectHorizontalDragGestures(
-                        onDragStart = { startOffset ->
-                            draggingThumb = !isConfirmed &&
-                                    startOffset.x <= paddingPx + offsetX.value + thumbPx + extraGrabPx
-                        },
-                        onDragCancel = {
-                            if (draggingThumb) {
-                                draggingThumb = false
-                                scope.launch {
-                                    offsetX.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                                            stiffness = Spring.StiffnessMedium
-                                        )
-                                    )
-                                }
-                            }
-                        },
-                        onDragEnd = {
-                            if (!draggingThumb) return@detectHorizontalDragGestures
-                            draggingThumb = false
-                            if (offsetX.value >= maxDragPx * 0.75f) {
-                                isConfirmed = true
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                scope.launch {
-                                    offsetX.animateTo(
-                                        targetValue = maxDragPx,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
-                                    )
-                                    delay(500)
-                                    currentOnClick()
-                                    delay(450)
-                                    offsetX.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                                            stiffness = Spring.StiffnessMedium
-                                        )
-                                    )
-                                    isConfirmed = false
-                                }
-                            } else {
-                                scope.launch {
-                                    offsetX.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                                            stiffness = Spring.StiffnessMedium
-                                        )
-                                    )
-                                }
-                            }
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            if (!draggingThumb) return@detectHorizontalDragGestures
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        // Ignore drags starting outside the thumb grab zone so parent HorizontalPager can swipe freely
+                        if (isConfirmed || down.position.x > paddingPx + offsetX.value + thumbPx + extraGrabPx) {
+                            return@awaitEachGesture
+                        }
+                        var currentDragX = offsetX.value
+                        val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
                             change.consume()
-                            val next = (offsetX.value + dragAmount).coerceIn(0f, maxDragPx)
+                            currentDragX = (currentDragX + over).coerceIn(0f, maxDragPx)
+                            scope.launch { offsetX.snapTo(currentDragX) }
+                        } ?: return@awaitEachGesture
+
+                        val completed = horizontalDrag(drag.id) { change ->
+                            val dragAmount = change.positionChange().x
+                            change.consume()
+                            currentDragX = (currentDragX + dragAmount).coerceIn(0f, maxDragPx)
+                            scope.launch { offsetX.snapTo(currentDragX) }
+                        }
+
+                        if (completed && currentDragX >= maxDragPx * 0.75f) {
+                            isConfirmed = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             scope.launch {
-                                offsetX.snapTo(next)
+                                offsetX.animateTo(
+                                    targetValue = maxDragPx,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                                delay(500)
+                                currentOnClick()
+                                delay(450)
+                                offsetX.animateTo(targetValue = 0f, animationSpec = resetSpring)
+                                isConfirmed = false
+                            }
+                        } else {
+                            scope.launch {
+                                offsetX.animateTo(targetValue = 0f, animationSpec = resetSpring)
                             }
                         }
-                    )
+                    }
                 }
                 .padding(trackPadding)
         ) {
@@ -771,10 +752,11 @@ fun HirupToggle(
 fun FloatingNav(
     activeTab: HirupTab,
     onSelectTab: (HirupTab) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pagePosition: Float = activeTab.ordinal.toFloat()
 ) {
     val tabs = HirupTab.entries
-    val activeIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+    val clampedPosition = pagePosition.coerceIn(0f, (tabs.size - 1).toFloat())
     val shape = CircleShape
 
     Box(
@@ -795,16 +777,9 @@ fun FloatingNav(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val slotWidth = maxWidth / tabs.size
-            val indicatorOffset by animateDpAsState(
-                targetValue = slotWidth * activeIndex,
-                animationSpec = spring(
-                    dampingRatio = 0.88f,
-                    stiffness = Spring.StiffnessHigh
-                ),
-                label = "navIndicatorOffset"
-            )
+            val indicatorOffset = slotWidth * clampedPosition
 
-            // Smooth sliding aqua pill indicator
+            // Smooth sliding aqua pill indicator synced with pager swipe progress
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset)
@@ -818,11 +793,12 @@ fun FloatingNav(
                 modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                tabs.forEach { tab ->
-                    val selected = tab == activeTab
-                    val contentColor by animateColorAsState(
-                        targetValue = if (selected) ColorInk else ColorOnBrand.copy(alpha = 0.72f),
-                        label = "navTabColor_${tab.route}"
+                tabs.forEachIndexed { index, tab ->
+                    val selectionWeight = (1f - abs(clampedPosition - index)).coerceIn(0f, 1f)
+                    val contentColor = lerp(
+                        ColorOnBrand.copy(alpha = 0.72f),
+                        ColorInk,
+                        selectionWeight
                     )
 
                     Column(
