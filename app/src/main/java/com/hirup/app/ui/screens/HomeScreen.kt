@@ -406,20 +406,30 @@ fun HomeScreen(
                     )
                 }
 
-                // Alternative Time Slots Strip — lets users pick Pagi/Siang/Sore/Malam if #1 doesn't fit
-                if (sessionAlternatives.size >= 2) {
-                    SessionAlternativesCard(
-                        title = if (recommendTomorrow) "Alternatif waktu besok" else "Alternatif waktu hari ini",
-                        alternatives = sessionAlternatives,
-                        highlightedHour = recommendedTarget?.hour,
-                        onSelectSlot = { hour -> onOpenHourly(recommendedDayTab, hour) }
-                    )
-                }
-
-                // Best Hour Conditions Card (Figma 16:697) + slide-to-remind CTA
+                // Slide-to-remind CTA + Best Hour Conditions Card (Figma 16:697)
                 val displayBest = recommendedTarget ?: todayRecommended
                 if (displayBest != null) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        // PillAction CTA hides cleanly once a reminder is active; cancel via Notifikasi or Profil
+                        AnimatedVisibility(
+                            visible = state.activeReminder == null,
+                            enter = fadeIn(tween(220)) + expandVertically(tween(240)),
+                            exit = fadeOut(tween(200)) + shrinkVertically(tween(240))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                PillAction(
+                                    label = if (recommendTomorrow) {
+                                        "Ingatkan saya besok jam ${displayBest.formattedReminderTime()}"
+                                    } else {
+                                        "Ingatkan saya jam ${displayBest.formattedReminderTime()}"
+                                    },
+                                    iconRes = R.drawable.ic_bell,
+                                    onClick = { onScheduleReminder(displayBest.hour, displayBest.totalScore) }
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
+                            }
+                        }
+
                         BestHourConditionsCard(
                             title = if (recommendTomorrow) {
                                 "Kondisi besok jam ${displayBest.formattedHour()}"
@@ -431,27 +441,17 @@ fun HomeScreen(
                                 onOpenHourly(recommendedDayTab, displayBest.hour)
                             }
                         )
-
-                        // PillAction CTA hides cleanly once a reminder is active; cancel via Notifikasi or Profil
-                        AnimatedVisibility(
-                            visible = state.activeReminder == null,
-                            enter = fadeIn(tween(220)) + expandVertically(tween(240)),
-                            exit = fadeOut(tween(200)) + shrinkVertically(tween(240))
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Spacer(modifier = Modifier.height(16.dp))
-                                PillAction(
-                                    label = if (recommendTomorrow) {
-                                        "Ingatkan saya besok jam ${displayBest.formattedReminderTime()}"
-                                    } else {
-                                        "Ingatkan saya jam ${displayBest.formattedReminderTime()}"
-                                    },
-                                    iconRes = R.drawable.ic_bell,
-                                    onClick = { onScheduleReminder(displayBest.hour, displayBest.totalScore) }
-                                )
-                            }
-                        }
                     }
+                }
+
+                // Alternative Time Slots Strip — secondary exploration if #1 doesn't fit
+                if (sessionAlternatives.size >= 2) {
+                    SessionAlternativesCard(
+                        title = if (recommendTomorrow) "Alternatif waktu besok" else "Alternatif waktu hari ini",
+                        alternatives = sessionAlternatives,
+                        highlightedHour = recommendedTarget?.hour,
+                        onSelectSlot = { hour -> onOpenHourly(recommendedDayTab, hour) }
+                    )
                 }
             }
 
